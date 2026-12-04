@@ -1,0 +1,112 @@
+"""Unit tests for SwarmLM v4.0: mathematical strict causality, full gradients, and MonoGPT parity."""
+
+from __future__ import annotations
+
+import torch
+
+from lbs_swarm.core import count_parameters
+from lbs_swarm.lm import (
+    SwarmLM,
+    SwarmLMConfig,
+    build_param_matched_gpt,
+    compute_swarmlm_loss,
+)
+
+
+def test_swarmlm_strict_causality_zero_future_leakage() -> None:
+    """
+    Mathematical proof of ZERO future-token leakage across chunks and within chunks:
+    Perturbing any token at position k must NOT change logits at positions 0..k-1.
+    """
+    torch.manual_seed(0)
+    cfg = SwarmLMConfig(
+        vocab_size=128,
+        d_model=64,
+        num_heads=4,
+        d_ff=128,
+        stem_layers=2,
+        upper_layers=2,
+        chunk_size=8,
+        num_slots=4,
+        num_delib_steps=2,
+        dropout=0.0,
+    )
+    model = SwarmLM(cfg).eval()
+    x1 = torch.randint(0, 128, (2, 24))  # 3 chunks of size 8
+    x2 = x1.clone()
+
+    # Perturb tokens inside chunk 1 (index 10) and chunk 2 (index 18)
+    x2[:, 10] = (x2[:, 10] + 17) % 128
+    x2[:, 18] = (x2[:, 18] + 29) % 128
+
+    with torch.no_grad():
+        logits1 = model(x1).logits
+        logits2 = model(x2).logits
+
+    # Positions 0..9 MUST be strictly identical (no leakage from pos 10 or 18)
+    max_diff_before_10 = (logits1[:, :10, :] - logits2[:, :10, :]).abs().max().item()
+    assert max_diff_before_10 < 1e-5, f"CAUSALITY VIOLATION before pos 10: max_diff={max_diff_before_10}"
+
+    # Perturb ONLY chunk 2 (pos 16) -> chunks 0 and 1 (pos 0..15) must remain strictly identical
+    x3 = x1.clone()
+    x3[:, 16] = (x3[:, 16] + 31) % 128
+    with torch.no_grad():
+        logits3 = model(x3).logits
+    max_diff_before_16 = (logits1[:, :16, :] - logits3[:, :16, :]).abs().max().item()
+    assert max_diff_before_16 < 1e-5, f"CAUSALITY VIOLATION across chunk boundary: max_diff={max_diff_before_16}"
+
+    # Verify that chunk 0 DOES influence chunk 1 (non-trivial blackboard propagation!)
+    x4 = x1.clone()
+    x4[:, 2] = (x4[:, 2] + 53) % 128
+    with torch.no_grad():
+        logits4 = model(x4).logits
+    diff_after_2 = (logits1[:, 8:, :] - logits4[:, 8:, :]).abs().max().item()
+    assert diff_after_2 > 1e-4, "Past chunk failed to influence future chunks!"
+
+
+def test_swarmlm_full_gradient_flow_and_loo_mask() -> None:
+    """Verify every single parameter in SwarmLM v4.0 receives finite non-zero gradients."""
+    torch.manual_seed(1)
+    cfg = SwarmLMConfig(
+        vocab_size=128,
+        d_model=64,
+        num_heads=4,
+        d_ff=128,
+        stem_layers=1,
+        upper_layers=1,
+        chunk_size=8,
+        num_slots=4,
+        num_delib_steps=2,
+        dropout=0.0,
+        cf_prob=1.0,
+    )
+    model = SwarmLM(cfg)
+    x = torch.randint(0, 128, (2, 24))
+    y = torch.randint(0, 128, (2, 24))
+
+    out = model(x)
+    loss, metrics = compute_swarmlm_loss(model, x, y, out, forced_cf_agent_id=2)
+    assert torch.isfinite(loss)
+    assert metrics["jepa"] > 0.0
+    loss.backward()
+
+    zero_params = []
+    for name, p in model.named_parameters():
+        assert p.grad is not None, f"Missing grad on {name}"
+        assert torch.isfinite(p.grad).all(), f"Non-finite grad on {name}"
+        if p.grad.abs().sum().item() == 0.0:
+            zero_params.append(name)
+    assert len(zero_params) == 0, f"Zero-gradient params: {zero_params}"
+
+
+def test_swarmlm_param_parity_with_monogpt() -> None:
+    """Verify MonoGPT baseline matches SwarmLM v4.0 parameter count within < 1%."""
+    cfg = SwarmLMConfig(vocab_size=4096, d_model=192, num_heads=4, d_ff=384, stem_layers=2, upper_layers=2)
+    swarm = SwarmLM(cfg)
+    gpt, rel_err = build_param_matched_gpt(
+        target_params=count_parameters(swarm),
+        vocab_size=4096,
+        d_model=192,
+        num_heads=4,
+    )
+    assert rel_err < 0.01, f"Param mismatch: Swarm={count_parameters(swarm)} vs GPT={count_parameters(gpt)} ({rel_err:.4f})"
