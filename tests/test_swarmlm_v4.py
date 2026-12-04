@@ -150,3 +150,45 @@ def test_swarmlm_v41_bottleneck_multi_horizon_causality_and_grads() -> None:
     for name, p in model.named_parameters():
         assert p.grad is not None and torch.isfinite(p.grad).all()
         assert p.grad.abs().sum().item() > 0.0, f"Zero grad on v4.1 {name}"
+
+
+def test_swarmlm_v42_complementary_triad_causality_and_grads() -> None:
+    """Verify v4.2 Purified 3-Agent Complementary Triad [Formalizer, Memory, Critic] causality & grads."""
+    torch.manual_seed(3)
+    cfg = SwarmLMConfig(
+        vocab_size=128,
+        d_model=64,
+        d_swarm=32,
+        num_heads=4,
+        d_ff=128,
+        stem_layers=2,
+        upper_layers=2,
+        chunk_size=4,
+        num_slots=6,
+        num_delib_steps=1,
+        agent_roster="triad",
+        macro_jepa_chunks=1,
+        dropout=0.0,
+        cf_prob=1.0,
+    )
+    model = SwarmLM(cfg)
+    assert model.num_agents == 3
+    assert model.agent_names == ["Formalizer", "Memory", "Critic"]
+
+    model.eval()
+    x1 = torch.randint(0, 128, (2, 16))
+    x2 = x1.clone()
+    x2[:, 8] = (x2[:, 8] + 13) % 128
+    with torch.no_grad():
+        l1 = model(x1, num_delib_steps=2).logits
+        l2 = model(x2, num_delib_steps=2).logits
+    assert (l1[:, :8, :] - l2[:, :8, :]).abs().max().item() < 1e-5
+
+    model.train()
+    y = torch.randint(0, 128, (2, 16))
+    out = model(x1, num_delib_steps=2)
+    loss, _ = compute_swarmlm_loss(model, x1, y, out, forced_cf_agent_id=0)
+    loss.backward()
+    for name, p in model.named_parameters():
+        assert p.grad is not None and torch.isfinite(p.grad).all()
+        assert p.grad.abs().sum().item() > 0.0, f"Zero grad on v4.2 triad {name}"

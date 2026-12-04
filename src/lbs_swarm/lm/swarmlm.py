@@ -47,6 +47,7 @@ class SwarmLMConfig:
     chunk_size: int = 32
     num_slots: int = 8
     num_delib_steps: int = 2
+    agent_roster: str = "quad"  # "quad"=[Explorer,Formalizer,Memory,Critic] (v4.0/4.1) | "triad"=[Formalizer,Memory,Critic] (v4.2)
     dropout: float = 0.08
     residual_scale: float = 0.35
     use_jepa: bool = True
@@ -99,16 +100,26 @@ class SwarmLM(nn.Module):
         else:
             self.swarm_down = None
 
-        # Clock 2: Persistent Cross-Chunk Heterogeneous Latent-Blackboard Swarm (4 specialists)
+        # Clock 2: Persistent Cross-Chunk Heterogeneous Latent-Blackboard Swarm
         self.init_board = nn.Parameter(torch.randn(1, config.num_slots, ds) * 0.02)
-        self.agents = nn.ModuleList(
-            [
+        if config.agent_roster == "triad":
+            # v4.2 Complementary Triad: prunes redundant Explorer (global attention already in fast RoPE layers)
+            agent_list = [
+                FormalizerAgent(d_model=ds, num_heads=config.num_heads, dropout=config.dropout, name="Formalizer"),
+                MemoryAgent(d_model=ds, num_heads=config.num_heads, dropout=config.dropout, name="Memory"),
+                CriticAgent(d_model=ds, num_heads=config.num_heads, dropout=config.dropout, name="Critic"),
+            ]
+        elif config.agent_roster == "quad":
+            agent_list = [
                 ExplorerAgent(d_model=ds, num_heads=config.num_heads, dropout=config.dropout, name="Explorer"),
                 FormalizerAgent(d_model=ds, num_heads=config.num_heads, dropout=config.dropout, name="Formalizer"),
                 MemoryAgent(d_model=ds, num_heads=config.num_heads, dropout=config.dropout, name="Memory"),
                 CriticAgent(d_model=ds, num_heads=config.num_heads, dropout=config.dropout, name="Critic"),
             ]
-        )
+        else:
+            raise ValueError(f"Unknown agent_roster={config.agent_roster}. Expected 'quad' or 'triad'.")
+
+        self.agents = nn.ModuleList(agent_list)
         self.num_agents = len(self.agents)
         self.agent_names = [a.name for a in self.agents]
 
@@ -170,16 +181,14 @@ class SwarmLM(nn.Module):
         num_steps: int,
         mask_agent_id: Optional[int] = None,
     ) -> Tuple[torch.Tensor, List[torch.Tensor], List[torch.Tensor]]:
-        """Run T steps of Two-Phase Heterogeneous Swarm deliberation over persistent board."""
+        """Run T steps of Two-Phase Heterogeneous Swarm deliberation over persistent board (quad or triad)."""
         deltas_list: List[torch.Tensor] = []
         alphas_list: List[torch.Tensor] = []
 
+        critic_idx = self.num_agents - 1  # Critic is always the final specialist in both quad & triad
         for _ in range(num_steps):
-            # Phase A: Proposers (Explorer, Formalizer, Memory)
-            p0 = self.agents[0](board, chunk_ctx)
-            p1 = self.agents[1](board, chunk_ctx)
-            p2 = self.agents[2](board, chunk_ctx)
-            proposer_props = [p0, p1, p2]
+            # Phase A: All non-critic proposers run concurrently
+            proposer_props = [self.agents[i](board, chunk_ctx) for i in range(critic_idx)]
 
             # Unmasked peer consensus for Peer-Aware Critic
             active_peers = [
@@ -188,11 +197,11 @@ class SwarmLM(nn.Module):
             peer_cons = torch.stack(active_peers, dim=0).mean(dim=0)
 
             # Phase B: Peer-Aware Critic audits peer consensus against chunk_ctx
-            critic = self.agents[3]
+            critic = self.agents[critic_idx]
             assert isinstance(critic, CriticAgent)
-            p3 = critic(board, chunk_ctx, peer_consensus_delta=peer_cons)
+            p_critic = critic(board, chunk_ctx, peer_consensus_delta=peer_cons)
 
-            deltas = torch.stack([p0, p1, p2, p3], dim=1)  # (B, 4, S, d)
+            deltas = torch.stack(proposer_props + [p_critic], dim=1)  # (B, K, S, ds)
             arb_out = self.arbiter(board, deltas, mask_agent_id=mask_agent_id)
             board = arb_out.next_blackboard
             deltas_list.append(deltas)
