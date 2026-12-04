@@ -1,0 +1,47 @@
+name: LBS-Swarm CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test-and-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install CPU PyTorch and project dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --index-url https://download.pytorch.org/whl/cpu torch
+          pip install numpy pyyaml pytest fastapi uvicorn
+
+      - name: Run full test suite (causality, gradients, parity, routing, pruning, Logit Lens)
+        env:
+          PYTHONPATH: src
+        run: pytest -v tests
+
+      - name: Audit LaTeX paper citations, environments, and balanced braces
+        run: |
+          python -c '
+          import re, pathlib
+          tex = pathlib.Path("paper/lbs_swarm_paper.tex").read_text()
+          bib = pathlib.Path("paper/references.bib").read_text()
+          bib_keys = set(re.findall(r"@\w+\{([^,]+),", bib))
+          cited = {k.strip() for m in re.findall(r"\\cite\{([^}]+)\}", tex) for k in m.split(",")}
+          missing = cited - bib_keys
+          begins = re.findall(r"\\begin\{([^}]+)\}", tex)
+          ends = re.findall(r"\\end\{([^}]+)\}", tex)
+          assert not missing, f"Missing BibTeX keys: {missing}"
+          assert sorted(begins) == sorted(ends), "Unbalanced LaTeX environments"
+          assert tex.count("{") == tex.count("}"), "Unbalanced LaTeX braces"
+          print(f"LaTeX CI Audit PASSED: {len(cited)} citations, {len(begins)} environments balanced.")
+          '
