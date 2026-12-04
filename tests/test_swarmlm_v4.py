@@ -253,3 +253,184 @@ def test_swarmlm_v43_structural_pruning_and_logit_lens_probe() -> None:
     for name, p in model.named_parameters():
         assert p.grad is not None and torch.isfinite(p.grad).all()
         assert p.grad.abs().sum().item() > 0.0, f"Zero grad post-prune on {name}"
+
+
+def test_swarmlm_v50_surprise_clock_causality_ste_sparse_equivalence_and_grads() -> None:
+    """
+    Verify SwarmLM v5.0 SparseWake:
+      1) Strict causality (zero future leakage in logits AND surprise wake decisions)
+      2) Exact mathematical equivalence between training STE forward and eval Gather-Scatter sparse forward
+      3) Non-zero finite gradients through SurpriseClockGate wake parameters
+      4) Pareto threshold endpoints (0.0 -> 100% wake, 1.0 -> 0% wake) & causal control modes
+      5) Seamless compatibility with v4.3 prune_agent('Explorer')
+    """
+    torch.manual_seed(50)
+    cfg = SwarmLMConfig(
+        vocab_size=128,
+        d_model=64,
+        d_swarm=32,
+        num_heads=4,
+        d_ff=128,
+        stem_layers=2,
+        upper_layers=2,
+        chunk_size=4,
+        num_slots=4,
+        num_delib_steps=1,
+        dropout=0.0,
+        cf_prob=1.0,
+        use_surprise_clock=True,
+        allow_deep_burst=False,
+        target_wake_rate=0.50,
+        lambda_wake=0.25,
+    )
+    model = SwarmLM(cfg)
+    assert model.surprise_clock is not None
+
+    x1 = torch.randint(0, 128, (4, 24))  # 6 chunks -> 5 boundaries
+    y = torch.randint(0, 128, (4, 24))
+
+    # Warm up EMA buffers with 1 training step first
+    model.train()
+    out_warm = model(x1)
+    loss_warm, metrics_warm = compute_swarmlm_loss(model, x1, y, out_warm, forced_cf_agent_id=1)
+    assert torch.isfinite(loss_warm)
+    assert "wake_loss" in metrics_warm and "wake_rate" in metrics_warm
+    loss_warm.backward()
+
+    # Check wake parameters receive finite non-zero gradients
+    wake_param_names = [
+        "surprise_clock.jepa_weight_raw",
+        "surprise_clock.drift_weight_raw",
+        "surprise_clock.res_sensor.weight",
+        "surprise_clock.wake_bias",
+    ]
+    param_dict = dict(model.named_parameters())
+    for pn in wake_param_names:
+        g = param_dict[pn].grad
+        assert g is not None and torch.isfinite(g).all(), f"Missing/non-finite grad on {pn}"
+        assert g.abs().sum().item() > 0.0, f"Zero grad on v5.0 wake param {pn}"
+
+    # Verify exact equivalence between STE path (train + grad) and Gather-Scatter sparse path (eval)
+    # Freeze EMA buffers by cloning stats before comparing
+    ema_snapshot = {k: v.clone() for k, v in model.surprise_clock.named_buffers()}
+    model.eval()
+    with torch.no_grad():
+        out_sparse = model(x1, return_clock_trace=True)
+    assert out_sparse.chunk_clock_trace is not None and len(out_sparse.chunk_clock_trace) == 5
+
+    # Restore exact EMA buffers, run STE path with dropout=0.0
+    for k, v in model.surprise_clock.named_buffers():
+        v.copy_(ema_snapshot[k])
+    model.train()
+    # Temporarily disable EMA mutation during equivalence check by reading out_ste after forward
+    ema_before = {k: v.clone() for k, v in model.surprise_clock.named_buffers()}
+    out_ste = model(x1)
+    # Restore EMA and verify eval with post-EMA? Better: run with ema_momentum=0 for exact comparison
+    for k, v in model.surprise_clock.named_buffers():
+        v.copy_(ema_before[k])
+    old_mom = model.surprise_clock.ema_momentum
+    model.surprise_clock.ema_momentum = 0.0
+    out_ste_exact = model(x1)
+    model.eval()
+    with torch.no_grad():
+        out_sparse_exact = model(x1)
+    model.surprise_clock.ema_momentum = old_mom
+    max_equiv_diff = (out_ste_exact.logits.detach() - out_sparse_exact.logits).abs().max().item()
+    assert max_equiv_diff < 1e-4, f"STE vs Sparse Gather-Scatter mismatch: max_diff={max_equiv_diff}"
+
+    # Strict causality test in eval sparse mode
+    x2 = x1.clone()
+    x2[:, 12] = (x2[:, 12] + 23) % 128  # perturb start of chunk 3
+    with torch.no_grad():
+        l1 = model(x1).logits
+        l2 = model(x2).logits
+    assert (l1[:, :12, :] - l2[:, :12, :]).abs().max().item() < 1e-5, "v5.0 CAUSALITY VIOLATION!"
+
+    # Pareto threshold endpoints & causal control modes
+    with torch.no_grad():
+        out_all = model(x1, wake_threshold=0.0)
+        out_none = model(x1, wake_threshold=1.0)
+        out_rand = model(x1, clock_mode="random", random_wake_prob=0.5)
+        out_inv = model(x1, clock_mode="inverted", wake_threshold=0.5)
+        out_on = model(x1, clock_mode="always_on")
+        out_off = model(x1, clock_mode="always_off")
+    assert out_all.wake_rate == 1.0
+    assert out_none.wake_rate == 0.0
+    assert out_on.wake_rate == 1.0
+    assert out_off.wake_rate == 0.0
+    assert torch.isfinite(out_rand.logits).all() and torch.isfinite(out_inv.logits).all()
+
+    # Synergy with v4.3 structural pruning + v5.1 warmup/soft-gate/B=1 fast path
+    model.train()
+    out_w = model(x1, clock_mode="warmup")
+    assert out_w.wake_rate == 1.0
+    out_soft = model(x1, use_soft_gate=True)
+    assert torch.isfinite(out_soft.logits).all()
+
+    model.eval()
+    with torch.no_grad():
+        out_b1 = model(x1[:1])
+        out_b4 = model(x1)
+    assert (out_b1.logits[0] - out_b4.logits[0]).abs().max().item() < 1e-4
+
+    freed = model.prune_agent("Explorer")
+    assert freed > 0 and model.num_agents == 3
+    with torch.no_grad():
+        out_pruned = model(x1)
+    assert torch.isfinite(out_pruned.logits).all()
+
+
+def test_swarmlm_v50_async_deep_burst_causality_and_grads() -> None:
+    """Verify SwarmLM v5.0 3-speed AsyncBurst (T in {0, 1, 2}) causality, sparse execution, and deep grads."""
+    torch.manual_seed(51)
+    cfg = SwarmLMConfig(
+        vocab_size=128,
+        d_model=64,
+        d_swarm=32,
+        num_heads=4,
+        d_ff=128,
+        stem_layers=2,
+        upper_layers=2,
+        chunk_size=4,
+        num_slots=4,
+        num_delib_steps=1,
+        dropout=0.0,
+        cf_prob=1.0,
+        use_surprise_clock=True,
+        allow_deep_burst=True,
+        target_wake_rate=0.65,
+        lambda_wake=0.25,
+    )
+    model = SwarmLM(cfg)
+    x1 = torch.randint(0, 128, (4, 24))
+    y = torch.randint(0, 128, (4, 24))
+
+    # Training pass with Deep Burst STE
+    model.train()
+    out = model(x1)
+    loss, metrics = compute_swarmlm_loss(model, x1, y, out, forced_cf_agent_id=2)
+    assert torch.isfinite(loss)
+    assert "deep_rate" in metrics and "avg_steps" in metrics
+    loss.backward()
+
+    param_dict = dict(model.named_parameters())
+    for pn in [
+        "surprise_clock.deep_jepa_weight_raw",
+        "surprise_clock.deep_energy_weight_raw",
+        "surprise_clock.deep_bias",
+    ]:
+        g = param_dict[pn].grad
+        assert g is not None and torch.isfinite(g).all(), f"Missing/non-finite grad on {pn}"
+        assert g.abs().sum().item() > 0.0, f"Zero grad on v5.0 deep burst param {pn}"
+
+    # Strict causality in 3-speed sparse eval mode (force low deep threshold so bursts actually fire!)
+    model.eval()
+    x2 = x1.clone()
+    x2[:, 12] = (x2[:, 12] + 37) % 128
+    with torch.no_grad():
+        o1 = model(x1, deep_threshold=0.05, return_clock_trace=True)
+        o2 = model(x2, deep_threshold=0.05)
+    assert (o1.logits[:, :12, :] - o2.logits[:, :12, :]).abs().max().item() < 1e-5
+    assert o1.deep_burst_rate is not None and o1.deep_burst_rate > 0.0
+    assert o1.avg_swarm_steps is not None and o1.avg_swarm_steps > (o1.wake_rate or 0.0)
+

@@ -1,0 +1,580 @@
+{
+  "config": {
+    "task": "wikitext2_lm_v51_dev_warmup_surprise_clock",
+    "curriculum": "Ep1-3 warmup (100% sync + EMA cal) -> Ep4 soft surprise gate -> Ep5 hard STE",
+    "epochs": 5,
+    "batch_size": 48,
+    "reference_v41_single_jepa_ppl": 87.19,
+    "reference_monogpt_same_param_ppl": 91.15
+  },
+  "num_params": 4964040,
+  "train_seconds": 960.1,
+  "history": [
+    {
+      "epoch": 1,
+      "phase": "warmup",
+      "train_nll": 6.5297,
+      "train_jepa": 0.1663,
+      "train_wake_rate": 1.0,
+      "val_ppl": 260.1,
+      "val_bpb": 2.2688,
+      "val_wake_rate": 1.0
+    },
+    {
+      "epoch": 2,
+      "phase": "warmup",
+      "train_nll": 5.283,
+      "train_jepa": 0.2161,
+      "train_wake_rate": 1.0,
+      "val_ppl": 146.13,
+      "val_bpb": 2.0336,
+      "val_wake_rate": 1.0
+    },
+    {
+      "epoch": 3,
+      "phase": "warmup",
+      "train_nll": 4.8492,
+      "train_jepa": 0.2462,
+      "train_wake_rate": 1.0,
+      "val_ppl": 107.47,
+      "val_bpb": 1.9082,
+      "val_wake_rate": 1.0
+    },
+    {
+      "epoch": 4,
+      "phase": "surprise_soft",
+      "train_nll": 4.6404,
+      "train_jepa": 0.2589,
+      "train_wake_rate": 0.4278,
+      "val_ppl": 97.86,
+      "val_bpb": 1.87,
+      "val_wake_rate": 0.4955
+    },
+    {
+      "epoch": 5,
+      "phase": "surprise",
+      "train_nll": 4.5672,
+      "train_jepa": 0.2663,
+      "train_wake_rate": 0.4452,
+      "val_ppl": 94.86,
+      "val_bpb": 1.8573,
+      "val_wake_rate": 0.5239
+    }
+  ],
+  "test_default": {
+    "nll": 4.568,
+    "ppl": 96.35,
+    "bpb": 1.8888,
+    "early_ppl": 98.61,
+    "late_ppl": 94.15,
+    "wake_rate": 0.5178,
+    "deep_burst_rate": 0.0,
+    "avg_swarm_steps": 0.5178,
+    "mean_bid_weights": {
+      "Explorer": 0.0079,
+      "Formalizer": 0.4461,
+      "Memory": 0.3324,
+      "Critic": 0.2135
+    }
+  },
+  "clock_diagnostics": {
+    "w_jepa": 0.9667,
+    "w_drift": 0.5069,
+    "wake_bias": 0.0057,
+    "ema_jepa_mean": 0.2564,
+    "ema_jepa_std": 0.106,
+    "ema_drift_mean": 0.3469,
+    "u_jepa": 1.0055,
+    "u_energy": 0.7444,
+    "deep_bias": -1.35
+  },
+  "pareto_curve": [
+    {
+      "nll": 4.5676,
+      "ppl": 96.31,
+      "bpb": 1.8887,
+      "early_ppl": 98.57,
+      "late_ppl": 94.11,
+      "wake_rate": 1.0,
+      "deep_burst_rate": 0.0,
+      "avg_swarm_steps": 1.0,
+      "mean_bid_weights": {
+        "Explorer": 0.0076,
+        "Formalizer": 0.4552,
+        "Memory": 0.3208,
+        "Critic": 0.2165
+      },
+      "threshold": 0.0
+    },
+    {
+      "nll": 4.5676,
+      "ppl": 96.31,
+      "bpb": 1.8886,
+      "early_ppl": 98.57,
+      "late_ppl": 94.1,
+      "wake_rate": 0.8312,
+      "deep_burst_rate": 0.0,
+      "avg_swarm_steps": 0.8312,
+      "mean_bid_weights": {
+        "Explorer": 0.0075,
+        "Formalizer": 0.4544,
+        "Memory": 0.3207,
+        "Critic": 0.2174
+      },
+      "threshold": 0.25
+    },
+    {
+      "nll": 4.5677,
+      "ppl": 96.32,
+      "bpb": 1.8887,
+      "early_ppl": 98.59,
+      "late_ppl": 94.12,
+      "wake_rate": 0.6268,
+      "deep_burst_rate": 0.0,
+      "avg_swarm_steps": 0.6268,
+      "mean_bid_weights": {
+        "Explorer": 0.0077,
+        "Formalizer": 0.4503,
+        "Memory": 0.3263,
+        "Critic": 0.2157
+      },
+      "threshold": 0.4
+    },
+    {
+      "nll": 4.568,
+      "ppl": 96.35,
+      "bpb": 1.8888,
+      "early_ppl": 98.61,
+      "late_ppl": 94.15,
+      "wake_rate": 0.5178,
+      "deep_burst_rate": 0.0,
+      "avg_swarm_steps": 0.5178,
+      "mean_bid_weights": {
+        "Explorer": 0.0079,
+        "Formalizer": 0.4461,
+        "Memory": 0.3324,
+        "Critic": 0.2135
+      },
+      "threshold": 0.5
+    },
+    {
+      "nll": 4.5684,
+      "ppl": 96.39,
+      "bpb": 1.889,
+      "early_ppl": 98.64,
+      "late_ppl": 94.2,
+      "wake_rate": 0.3763,
+      "deep_burst_rate": 0.0,
+      "avg_swarm_steps": 0.3763,
+      "mean_bid_weights": {
+        "Explorer": 0.0084,
+        "Formalizer": 0.4359,
+        "Memory": 0.3458,
+        "Critic": 0.2099
+      },
+      "threshold": 0.65
+    },
+    {
+      "nll": 4.5694,
+      "ppl": 96.49,
+      "bpb": 1.8894,
+      "early_ppl": 98.7,
+      "late_ppl": 94.33,
+      "wake_rate": 0.2585,
+      "deep_burst_rate": 0.0,
+      "avg_swarm_steps": 0.2585,
+      "mean_bid_weights": {
+        "Explorer": 0.0092,
+        "Formalizer": 0.4194,
+        "Memory": 0.3666,
+        "Critic": 0.2048
+      },
+      "threshold": 0.8
+    },
+    {
+      "nll": 4.5954,
+      "ppl": 99.03,
+      "bpb": 1.9002,
+      "early_ppl": 100.72,
+      "late_ppl": 97.36,
+      "wake_rate": 0.0,
+      "deep_burst_rate": 0.0,
+      "avg_swarm_steps": 0.0,
+      "threshold": 1.0
+    }
+  ],
+  "causal_controls": {
+    "surprise_default": {
+      "ppl": 96.35,
+      "wake_rate": 0.5178
+    },
+    "random_matched_3seed_mean": {
+      "ppl": 96.39,
+      "ppl_seeds": [
+        96.4,
+        96.38,
+        96.39
+      ]
+    },
+    "inverted_surprise_matched": {
+      "calibrated_thr": 0.3906,
+      "ppl": 96.62,
+      "wake_rate": 0.5624
+    },
+    "always_on": {
+      "ppl": 96.31,
+      "wake_rate": 1.0
+    },
+    "always_off": {
+      "ppl": 99.03,
+      "wake_rate": 0.0
+    }
+  },
+  "loo_ppl_increase": {
+    "Explorer": 0.0,
+    "Formalizer": 0.17,
+    "Memory": 0.66,
+    "Critic": 0.03
+  },
+  "b1_streaming_benchmarks": {
+    "sync_v41_ref": {
+      "num_seqs": 120,
+      "ms_per_seq": 42.6,
+      "tok_s": 6009.6,
+      "wake_rate": 1.0
+    },
+    "v51_default_thr050": {
+      "num_seqs": 120,
+      "ms_per_seq": 36.34,
+      "tok_s": 7044.1,
+      "wake_rate": 0.5206,
+      "speedup_vs_sync_pct": 17.21
+    },
+    "v51_sparse_thr070": {
+      "num_seqs": 120,
+      "ms_per_seq": 30.95,
+      "tok_s": 8270.5,
+      "wake_rate": 0.3422,
+      "speedup_vs_sync_pct": 37.62
+    },
+    "v51_sys1_only_thr100": {
+      "num_seqs": 120,
+      "ms_per_seq": 14.63,
+      "tok_s": 17502.8,
+      "wake_rate": 0.0,
+      "speedup_vs_sync_pct": 191.25
+    }
+  },
+  "pruning_synergy": {
+    "explorer_bid_before_prune": 0.0079,
+    "freed_params": 248960,
+    "params_after_prune": 4715080,
+    "test_ppl_after_zero_shot_prune": 96.35,
+    "test_bpb_after_zero_shot_prune": 1.8888,
+    "delta_ppl_zero_shot": 0.0,
+    "b1_streaming_default": {
+      "num_seqs": 120,
+      "ms_per_seq": 33.31,
+      "tok_s": 7685.8,
+      "wake_rate": 0.5211,
+      "speedup_vs_sync_pct": 27.89
+    },
+    "b1_streaming_sparse_thr070": {
+      "num_seqs": 120,
+      "ms_per_seq": 27.3,
+      "tok_s": 9376.3,
+      "wake_rate": 0.3406,
+      "speedup_vs_sync_pct": 56.02
+    }
+  },
+  "text_traces": [
+    {
+      "sample_id": 0,
+      "offset": 0,
+      "wake_rate": 0.2667,
+      "deep_burst_rate": 0.0,
+      "avg_swarm_steps": 0.2667,
+      "chunks": [
+        {
+          "chunk_idx": 0,
+          "text": "= Robert Boulter =    Robert Boulter is an English film",
+          "jepa_surprise": 0.6687,
+          "topic_drift": 1.0,
+          "wake_prob": 1.0,
+          "deep_prob": 0.0,
+          "steps_taken": 1
+        },
+        {
+          "chunk_idx": 1,
+          "text": ", television and theatre actor . He had a guest @-@ starring",
+          "jepa_surprise": 0.1733,
+          "topic_drift": 0.3224,
+          "wake_prob": 0.4009,
+          "deep_prob": 0.0,
+          "steps_taken": 0
+        },
+        {
+          "chunk_idx": 2,
+          "text": "role on the television series The Bill in 2000 . This was followed by a star",
+          "jepa_surprise": 0.2901,
+          "topic_drift": 0.2825,
+          "wake_prob": 0.6304,
+          "deep_prob": 0.0,
+          "steps_taken": 1
+        },
+        {
+          "chunk_idx": 3,
+          "text": "ring role in the play Herons written by Simon Stephens , which",
+          "jepa_surprise": 0.0946,
+          "topic_drift": 0.1947,
+          "wake_prob": 0.153,
+          "deep_prob": 0.0,
+          "steps_taken": 0
+        },
+        {
+          "chunk_idx": 4,
+          "text": "was performed in 2001 at the Royal Court Theatre . He had a gu",
+          "jepa_surprise": 0.1679,
+          "topic_drift": 0.1757,
+          "wake_prob": 0.2566,
+          "deep_prob": 0.0,
+          "steps_taken": 0
+        },
+        {
+          "chunk_idx": 5,
+          "text": "est role in the television series Judge John Deed in 2002 . In",
+          "jepa_surprise": 0.1055,
+          "topic_drift": 0.1706,
+          "wake_prob": 0.156,
+          "deep_prob": 0.0,
+          "steps_taken": 0
+        },
+        {
+          "chunk_idx": 6,
+          "text": "2004 Boulter landed a role as \" Craig \" in the",
+          "jepa_surprise": 0.1467,
+          "topic_drift": 0.146,
+          "wake_prob": 0.1793,
+          "deep_prob": 0.0,
+          "steps_taken": 0
+        },
+        {
+          "chunk_idx": 7,
+          "text": "episode \" Teddy 's Story \" of the television series The",
+          "jepa_surprise": 0.0923,
+          "topic_drift": 0.1791,
+          "wake_prob": 0.1437,
+          "deep_prob": 0.0,
+          "steps_taken": 0
+        },
+        {
+          "chunk_idx": 8,
+          "text": "Long Firm ; he starred alongside actors Mark Strong",
+          "jepa_surprise": 0.2045,
+          "topic_drift": 0.3,
+          "wake_prob": 0.3918,
+          "deep_prob": 0.0,
+          "steps_taken": 0
+        },
+        {
+          "chunk_idx": 9,
+          "text": "and Derek Jacobi . He was cast in the 2005 the",
+          "jepa_surprise": 0.1817,
+          "topic_drift": 0.1986,
+          "wake_prob": 0.2544,
+          "deep_prob": 0.0,
+          "steps_taken": 0
+        },
+        {
+          "chunk_idx": 10,
+          "text": "atre productions of the Philip Ridley play Mercury Fur",
+          "jepa_surprise": 0.251,
+          "topic_drift": 0.2802,
+          "wake_prob": 0.5069,
+          "deep_prob": 0.0,
+          "steps_taken": 1
+        },
+        {
+          "chunk_idx": 11,
+          "text": ", which was performed at the Drum Theatre in Plymouth and",
+          "jepa_surprise": 0.1621,
+          "topic_drift": 0.3352,
+          "wake_prob": 0.3252,
+          "deep_prob": 0.0,
+          "steps_taken": 0
+        },
+        {
+          "chunk_idx": 12,
+          "text": "the Menier Chocolate Factory in London . He was",
+          "jepa_surprise": 0.1364,
+          "topic_drift": 0.2237,
+          "wake_prob": 0.2075,
+          "deep_prob": 0.0,
+          "steps_taken": 0
+        },
+        {
+          "chunk_idx": 13,
+          "text": "directed by John Tiffany and starred alongside Ben Whishaw ,",
+          "jepa_surprise": 0.2215,
+          "topic_drift": 0.1963,
+          "wake_prob": 0.3315,
+          "deep_prob": 0.0,
+          "steps_taken": 0
+        },
+        {
+          "chunk_idx": 14,
+          "text": "Shane Zaza , Harry Kent , Fraser Ay",
+          "jepa_surprise": 0.3906,
+          "topic_drift": 0.2378,
+          "wake_prob": 0.7102,
+          "deep_prob": 0.0,
+          "steps_taken": 1
+        }
+      ]
+    },
+    {
+      "sample_id": 1,
+      "offset": 2048,
+      "wake_rate": 0.4667,
+      "deep_burst_rate": 0.0,
+      "avg_swarm_steps": 0.4667,
+      "chunks": [
+        {
+          "chunk_idx": 0,
+          "text": "identified by the Chinese historian William Hung , is that Chinese poems",
+          "jepa_surprise": 0.4789,
+          "topic_drift": 1.0,
+          "wake_prob": 1.0,
+          "deep_prob": 0.0,
+          "steps_taken": 1
+        },
+        {
+          "chunk_idx": 1,
+          "text": "are typically concise , omitting context that might be rele",
+          "jepa_surprise": 0.5838,
+          "topic_drift": 0.6532,
+          "wake_prob": 0.9826,
+          "deep_prob": 0.0,
+          "steps_taken": 1
+        },
+        {
+          "chunk_idx": 2,
+          "text": "vant , but which an informed contemporary could be assumed to know",
+          "jepa_surprise": 0.2646,
+          "topic_drift": 0.4124,
+          "wake_prob": 0.5691,
+          "deep_prob": 0.0,
+          "steps_taken": 1
+        },
+        {
+          "chunk_idx": 3,
+          "text": ". For modern Western readers , \" The less accurately we know the",
+          "jepa_surprise": 0.1847,
+          "topic_drift": 0.2152,
+          "wake_prob": 0.2366,
+          "deep_prob": 0.0,
+          "steps_taken": 0
+        },
+        {
+          "chunk_idx": 4,
+          "text": "time , the place and the circumstances in the background , the",
+          "jepa_surprise": 0.295,
+          "topic_drift": 0.3365,
+          "wake_prob": 0.5733,
+          "deep_prob": 0.0,
+          "steps_taken": 1
+        },
+        {
+          "chunk_idx": 5,
+          "text": "more liable we are to imagine it incorrectly",
+          "jepa_surprise": 0.271,
+          "topic_drift": 0.606,
+          "wake_prob": 0.7091,
+          "deep_prob": 0.0,
+          "steps_taken": 1
+        },
+        {
+          "chunk_idx": 6,
+          "text": ", and the result will be that we either misunderstand the poem",
+          "jepa_surprise": 0.1583,
+          "topic_drift": 0.3199,
+          "wake_prob": 0.2503,
+          "deep_prob": 0.0,
+          "steps_taken": 0
+        },
+        {
+          "chunk_idx": 7,
+          "text": "or fail to understand it altogether \" . Stephen O",
+          "jepa_surprise": 0.215,
+          "topic_drift": 0.1881,
+          "wake_prob": 0.2501,
+          "deep_prob": 0.0,
+          "steps_taken": 0
+        },
+        {
+          "chunk_idx": 8,
+          "text": "wen suggests a third factor particular to Du Fu , arguing",
+          "jepa_surprise": 0.2053,
+          "topic_drift": 0.2254,
+          "wake_prob": 0.2724,
+          "deep_prob": 0.0,
+          "steps_taken": 0
+        },
+        {
+          "chunk_idx": 9,
+          "text": "that the variety of the poet 's work required consideration of his whole life",
+          "jepa_surprise": 0.161,
+          "topic_drift": 0.2684,
+          "wake_prob": 0.246,
+          "deep_prob": 0.0,
+          "steps_taken": 0
+        },
+        {
+          "chunk_idx": 10,
+          "text": ", rather than the \" reductive \" categorizations used for",
+          "jepa_surprise": 0.1885,
+          "topic_drift": 0.2139,
+          "wake_prob": 0.2372,
+          "deep_prob": 0.0,
+          "steps_taken": 0
+        },
+        {
+          "chunk_idx": 11,
+          "text": "more limited poets .    = = = Early years = = =",
+          "jepa_surprise": 0.5075,
+          "topic_drift": 0.5355,
+          "wake_prob": 0.9431,
+          "deep_prob": 0.0,
+          "steps_taken": 1
+        },
+        {
+          "chunk_idx": 12,
+          "text": "Most of what is known of Du Fu 's life comes from",
+          "jepa_surprise": 0.223,
+          "topic_drift": 0.4428,
+          "wake_prob": 0.4875,
+          "deep_prob": 0.0,
+          "steps_taken": 0
+        },
+        {
+          "chunk_idx": 13,
+          "text": "his poems . His paternal grandfather was Du Shen",
+          "jepa_surprise": 0.3885,
+          "topic_drift": 0.3998,
+          "wake_prob": 0.7859,
+          "deep_prob": 0.0,
+          "steps_taken": 1
+        },
+        {
+          "chunk_idx": 14,
+          "text": "yan , a noted politician and poet during the reign of Emp",
+          "jepa_surprise": 0.1622,
+          "topic_drift": 0.3908,
+          "wake_prob": 0.3537,
+          "deep_prob": 0.0,
+          "steps_taken": 0
+        }
+      ]
+    }
+  ]
+}

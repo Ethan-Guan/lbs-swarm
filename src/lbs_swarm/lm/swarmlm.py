@@ -30,6 +30,7 @@ from lbs_swarm.core.agents import (
 )
 from lbs_swarm.core.arbiter import WriteArbiter
 from lbs_swarm.lm.rope import BlackboardConditionedCausalBlock, CausalTransformerBlock
+from lbs_swarm.lm.surprise_clock import ChunkClockTrace, SurpriseClockGate
 from lbs_swarm.training.losses import compute_budget_entropy_loss, compute_orthogonality_loss
 
 
@@ -59,17 +60,30 @@ class SwarmLMConfig:
     lambda_cf: float = 0.08
     cf_margin: float = 0.005
     cf_prob: float = 0.25
+    # v5.0 Surprise-Triggered Asynchronous Slow Clock
+    use_surprise_clock: bool = False
+    allow_deep_burst: bool = False  # False => T in {0, 1}; True => 3-speed T in {0, 1, 2}
+    target_wake_rate: float = 0.50  # target avg Swarm steps per non-bootstrap chunk boundary
+    lambda_wake: float = 0.25
+    surprise_threshold: float = 0.50
+    deep_burst_threshold: float = 0.50
+    always_wake_first_chunk: bool = True
 
 
 @dataclass
 class SwarmLMOutput:
-    """Forward output of SwarmLM v4.0."""
+    """Forward output of SwarmLM v4.0–v5.0."""
 
     logits: torch.Tensor  # (B, L, V)
     jepa_loss: torch.Tensor  # scalar
     step_deltas: List[torch.Tensor]
     step_alphas: List[torch.Tensor]
     mean_bid_weights: Optional[Dict[str, float]] = None
+    wake_loss: Optional[torch.Tensor] = None
+    wake_rate: Optional[float] = None
+    deep_burst_rate: Optional[float] = None
+    avg_swarm_steps: Optional[float] = None
+    chunk_clock_trace: Optional[List[ChunkClockTrace]] = None
 
 
 class SwarmLM(nn.Module):
@@ -153,6 +167,18 @@ class SwarmLM(nn.Module):
         else:
             self.jepa_predictor = None
             self.jepa_macro_predictor = None
+
+        # v5.0 Surprise-Triggered Asynchronous Slow Clock Controller
+        if config.use_surprise_clock:
+            if not config.use_jepa:
+                raise ValueError("SwarmLM v5.0 use_surprise_clock=True requires use_jepa=True.")
+            self.surprise_clock: Optional[SurpriseClockGate] = SurpriseClockGate(
+                d_swarm=ds,
+                allow_deep_burst=config.allow_deep_burst,
+                always_wake_first_chunk=config.always_wake_first_chunk,
+            )
+        else:
+            self.surprise_clock = None
 
         # Clock 1B: Blackboard-Conditioned Causal Upper Decoder
         self.upper = nn.ModuleList(
@@ -241,10 +267,18 @@ class SwarmLM(nn.Module):
         input_ids: torch.Tensor,
         num_delib_steps: Optional[int] = None,
         mask_agent_id: Optional[int] = None,
+        clock_mode: str = "surprise",
+        wake_threshold: Optional[float] = None,
+        deep_threshold: Optional[float] = None,
+        random_wake_prob: Optional[float] = None,
+        return_clock_trace: bool = False,
+        use_soft_gate: bool = False,
     ) -> SwarmLMOutput:
         """
         Strictly causal forward pass:
           Chunk c tokens ONLY attend to past tokens (<= t) AND blackboard B^(c) computed from chunks < c.
+          When config.use_surprise_clock=True (v5.0), System-2 fires asynchronously based on causal
+          JEPA predictive surprise & topic drift, with physical Gather-Scatter sparse execution at eval.
         """
         bsz, seq_len = input_ids.shape
         c_size = self.config.chunk_size
@@ -265,21 +299,227 @@ class SwarmLM(nn.Module):
         all_alphas: List[torch.Tensor] = []
         chunk_summaries: List[torch.Tensor] = []
 
+        # v5.0 Surprise Clock telemetry
+        soft_step_expectations: List[torch.Tensor] = []
+        hard_wake_records: List[torch.Tensor] = []
+        hard_deep_records: List[torch.Tensor] = []
+        clock_traces: List[ChunkClockTrace] = []
+
+        w_thr = wake_threshold if wake_threshold is not None else self.config.surprise_threshold
+        d_thr = deep_threshold if deep_threshold is not None else self.config.deep_burst_threshold
+        use_sparse_exec = (
+            (not self.training)
+            or (not torch.is_grad_enabled())
+            or (clock_mode not in ("surprise", "warmup"))
+        )
+
         # Precompute chunk slices strictly within valid token bounds
         for c_idx in range(num_chunks):
             c_start = c_idx * c_size
             c_end = min(seq_len, (c_idx + 1) * c_size)
             c_slice = h_swarm[:, c_start:c_end, :].contiguous()
-            chunk_summaries.append(c_slice.mean(dim=1))
+            g_curr = c_slice.mean(dim=1)
+            chunk_summaries.append(g_curr)
 
             # Update persistent blackboard AFTER chunk c_idx for chunk c_idx + 1
             if c_idx < num_chunks - 1:
-                board, d_list, a_list = self._deliberate_chunk(
-                    board, c_slice, num_steps=steps, mask_agent_id=mask_agent_id
-                )
-                boards_per_chunk.append(board)
-                all_deltas.extend(d_list)
-                all_alphas.extend(a_list)
+                if self.surprise_clock is None:
+                    board, d_list, a_list = self._deliberate_chunk(
+                        board, c_slice, num_steps=steps, mask_agent_id=mask_agent_id
+                    )
+                    boards_per_chunk.append(board)
+                    all_deltas.extend(d_list)
+                    all_alphas.extend(a_list)
+                else:
+                    assert self.jepa_predictor is not None
+                    g_prev = chunk_summaries[-2] if c_idx > 0 else None
+                    g_pred = self.jepa_predictor(board.mean(dim=1))
+                    is_first = c_idx == 0
+
+                    p_wake, z_jepa, s_jepa, s_drift = self.surprise_clock.compute_wake_prob(
+                        g_curr=g_curr,
+                        g_pred=g_pred,
+                        g_prev=g_prev,
+                        is_first_chunk=is_first,
+                    )
+
+                    # Determine binary wake decision according to clock_mode
+                    if clock_mode in ("always_on", "warmup"):
+                        wake_mask = torch.ones_like(p_wake)
+                    elif clock_mode == "always_off":
+                        wake_mask = torch.zeros_like(p_wake)
+                    elif clock_mode == "random":
+                        if is_first and self.config.always_wake_first_chunk and w_thr < 1.0:
+                            wake_mask = torch.ones_like(p_wake)
+                        else:
+                            rp = random_wake_prob if random_wake_prob is not None else self.config.target_wake_rate
+                            wake_mask = (torch.rand_like(p_wake) < rp).to(p_wake.dtype)
+                    elif clock_mode == "inverted":
+                        if is_first and self.config.always_wake_first_chunk and w_thr < 1.0:
+                            wake_mask = torch.ones_like(p_wake)
+                        else:
+                            wake_mask = ((1.0 - p_wake) > w_thr).to(p_wake.dtype)
+                    elif clock_mode == "surprise":
+                        wake_mask = (p_wake > w_thr).to(p_wake.dtype)
+                    else:
+                        raise ValueError(
+                            f"Unknown clock_mode={clock_mode}. Expected surprise|warmup|always_on|always_off|random|inverted."
+                        )
+
+                    p_deep_val = torch.zeros_like(p_wake)
+                    deep_mask = torch.zeros_like(p_wake)
+
+                    if not use_sparse_exec:
+                        # Training path: developmental warmup (100% sync + EMA calibration), soft-gate, or hard STE
+                        b_step1, d1_list, a1_list = self._deliberate_chunk(
+                            board, c_slice, num_steps=1, mask_agent_id=mask_agent_id
+                        )
+                        all_deltas.extend(d1_list)
+                        all_alphas.extend(a1_list)
+
+                        if clock_mode == "warmup":
+                            board_after_1 = b_step1
+                        else:
+                            if use_soft_gate:
+                                g_wake = p_wake.view(bsz, 1, 1)
+                            else:
+                                g_wake = (wake_mask - p_wake.detach() + p_wake).view(bsz, 1, 1)
+                            board_after_1 = board + g_wake * (b_step1 - board)
+
+                        if self.config.allow_deep_burst and clock_mode != "warmup":
+                            p_deep_cond, _ = self.surprise_clock.compute_deep_prob(z_jepa, board, b_step1)
+                            p_deep_val = p_wake * p_deep_cond
+                            deep_mask = ((wake_mask > 0.5) & (p_deep_cond > d_thr)).to(p_wake.dtype)
+
+                            # Candidate sparse Step-2 during training (avoids wasted compute on clearly sleeping items)
+                            cand_idx = ((p_wake > 0.30) | (deep_mask > 0.5)).nonzero(as_tuple=True)[0]
+                            if cand_idx.numel() == bsz:
+                                b_step2, _, _ = self._deliberate_chunk(
+                                    board_after_1, c_slice, num_steps=1, mask_agent_id=mask_agent_id
+                                )
+                            elif cand_idx.numel() > 0:
+                                b_c_in = board_after_1.index_select(0, cand_idx).contiguous()
+                                c_c_in = c_slice.index_select(0, cand_idx).contiguous()
+                                b_c_out, _, _ = self._deliberate_chunk(
+                                    b_c_in, c_c_in, num_steps=1, mask_agent_id=mask_agent_id
+                                )
+                                b_step2 = board_after_1.clone()
+                                b_step2.index_copy_(0, cand_idx, b_c_out)
+                            else:
+                                b_step2 = board_after_1
+
+                            if use_soft_gate:
+                                g_deep = p_deep_val.view(bsz, 1, 1)
+                            else:
+                                g_deep = (deep_mask - p_deep_val.detach() + p_deep_val).view(bsz, 1, 1)
+                            board = board_after_1 + g_deep * (b_step2 - board_after_1)
+                        else:
+                            board = board_after_1
+
+                        if clock_mode != "warmup" and not (is_first and self.config.always_wake_first_chunk):
+                            soft_step_expectations.append(p_wake + p_deep_val)
+                    elif bsz == 1:
+                        # Zero-sync B=1 streaming fast path: avoids .nonzero() / index_select / index_copy_
+                        if float(wake_mask[0].item()) > 0.5:
+                            b_sub1, d1_list, a1_list = self._deliberate_chunk(
+                                board, c_slice, num_steps=1, mask_agent_id=mask_agent_id
+                            )
+                            all_deltas.extend(d1_list)
+                            all_alphas.extend(a1_list)
+                            if self.config.allow_deep_burst:
+                                p_deep_cond_sub, _ = self.surprise_clock.compute_deep_prob(z_jepa, board, b_sub1)
+                                p_deep_val = p_wake * p_deep_cond_sub
+                                if clock_mode == "inverted":
+                                    fire_deep = float((1.0 - p_deep_cond_sub[0]).item()) > d_thr
+                                elif clock_mode == "random":
+                                    fire_deep = random.random() < 0.25
+                                elif clock_mode == "always_on" and d_thr <= 0.0:
+                                    fire_deep = True
+                                else:
+                                    fire_deep = float(p_deep_cond_sub[0].item()) > d_thr
+                                if fire_deep:
+                                    b_sub2, _, a2_list = self._deliberate_chunk(
+                                        b_sub1, c_slice, num_steps=1, mask_agent_id=mask_agent_id
+                                    )
+                                    board = b_sub2
+                                    deep_mask.fill_(1.0)
+                                    all_alphas.extend(a2_list)
+                                else:
+                                    board = b_sub1
+                            else:
+                                board = b_sub1
+                    else:
+                        # Physical Gather-Scatter Sparse Execution (zero Swarm compute for sleeping items!)
+                        wake_idx = (wake_mask > 0.5).nonzero(as_tuple=True)[0]
+                        if wake_idx.numel() > 0:
+                            if wake_idx.numel() == bsz:
+                                b_sub1, d1_list, a1_list = self._deliberate_chunk(
+                                    board, c_slice, num_steps=1, mask_agent_id=mask_agent_id
+                                )
+                                board_before_sub = board
+                                board_after_1 = b_sub1
+                            else:
+                                b_in = board.index_select(0, wake_idx).contiguous()
+                                c_in = c_slice.index_select(0, wake_idx).contiguous()
+                                b_sub1, d1_list, a1_list = self._deliberate_chunk(
+                                    b_in, c_in, num_steps=1, mask_agent_id=mask_agent_id
+                                )
+                                board_before_sub = b_in
+                                board_after_1 = board.clone()
+                                board_after_1.index_copy_(0, wake_idx, b_sub1)
+
+                            all_deltas.extend(d1_list)
+                            all_alphas.extend(a1_list)
+
+                            if self.config.allow_deep_burst:
+                                z_sub = z_jepa.index_select(0, wake_idx)
+                                p_deep_cond_sub, _ = self.surprise_clock.compute_deep_prob(
+                                    z_sub, board_before_sub, b_sub1
+                                )
+                                p_deep_val = torch.zeros_like(p_wake)
+                                p_deep_val.index_copy_(0, wake_idx, p_wake.index_select(0, wake_idx) * p_deep_cond_sub)
+
+                                if clock_mode == "inverted":
+                                    d_sub_mask = ((1.0 - p_deep_cond_sub) > d_thr).to(p_wake.dtype)
+                                elif clock_mode == "random":
+                                    d_sub_mask = (torch.rand_like(p_deep_cond_sub) < 0.25).to(p_wake.dtype)
+                                elif clock_mode == "always_on" and d_thr <= 0.0:
+                                    d_sub_mask = torch.ones_like(p_deep_cond_sub)
+                                else:
+                                    d_sub_mask = (p_deep_cond_sub > d_thr).to(p_wake.dtype)
+
+                                deep_rel_idx = (d_sub_mask > 0.5).nonzero(as_tuple=True)[0]
+                                if deep_rel_idx.numel() > 0:
+                                    deep_global_idx = wake_idx.index_select(0, deep_rel_idx)
+                                    b_d_in = b_sub1.index_select(0, deep_rel_idx).contiguous()
+                                    c_d_in = c_slice.index_select(0, deep_global_idx).contiguous()
+                                    b_sub2, _, a2_list = self._deliberate_chunk(
+                                        b_d_in, c_d_in, num_steps=1, mask_agent_id=mask_agent_id
+                                    )
+                                    board = board_after_1.clone()
+                                    board.index_copy_(0, deep_global_idx, b_sub2)
+                                    deep_mask.index_fill_(0, deep_global_idx, 1.0)
+                                    all_alphas.extend(a2_list)
+                                else:
+                                    board = board_after_1
+                            else:
+                                board = board_after_1
+
+                    boards_per_chunk.append(board)
+                    hard_wake_records.append(wake_mask.detach())
+                    hard_deep_records.append(deep_mask.detach())
+
+                    if return_clock_trace:
+                        clock_traces.append(
+                            ChunkClockTrace(
+                                chunk_idx=c_idx,
+                                jepa_surprise=round(float(s_jepa.detach().mean().item()), 4),
+                                topic_drift=round(float(s_drift.detach().mean().item()), 4),
+                                wake_prob=round(float(p_wake.detach().mean().item()), 4),
+                                deep_prob=round(float(p_deep_val.detach().mean().item()), 4),
+                                steps_taken=round(float((wake_mask + deep_mask).detach().mean().item()), 4),
+                            )
+                        )
 
         chunk_boards = torch.stack(boards_per_chunk, dim=1)  # (B, N_c, S, ds)
 
@@ -315,8 +555,25 @@ class SwarmLM(nn.Module):
 
         mean_bids = None
         if all_alphas:
-            avg_a = torch.stack(all_alphas, dim=0).mean(dim=(0, 1)).detach().cpu().tolist()
+            # Concatenate along sample axis to support variable batch sizes under v5.0 sparse gather-scatter
+            avg_a = torch.cat(all_alphas, dim=0).mean(dim=0).detach().cpu().tolist()
             mean_bids = {name: round(val, 4) for name, val in zip(self.agent_names, avg_a)}
+
+        wake_loss: Optional[torch.Tensor] = None
+        wake_rate: Optional[float] = None
+        deep_burst_rate: Optional[float] = None
+        avg_swarm_steps: Optional[float] = None
+        if self.surprise_clock is not None and hard_wake_records:
+            wake_t = torch.stack(hard_wake_records, dim=0)
+            deep_t = torch.stack(hard_deep_records, dim=0)
+            wake_rate = float(wake_t.mean().item())
+            deep_burst_rate = float(deep_t.mean().item())
+            avg_swarm_steps = float((wake_t + deep_t).mean().item())
+            if soft_step_expectations:
+                mean_soft_steps = torch.stack(soft_step_expectations, dim=0).mean()
+                wake_loss = (mean_soft_steps - self.config.target_wake_rate) ** 2
+            else:
+                wake_loss = torch.zeros((), device=input_ids.device, dtype=h.dtype)
 
         return SwarmLMOutput(
             logits=logits,
@@ -324,6 +581,11 @@ class SwarmLM(nn.Module):
             step_deltas=all_deltas,
             step_alphas=all_alphas,
             mean_bid_weights=mean_bids,
+            wake_loss=wake_loss,
+            wake_rate=wake_rate,
+            deep_burst_rate=deep_burst_rate,
+            avg_swarm_steps=avg_swarm_steps,
+            chunk_clock_trace=clock_traces if return_clock_trace else None,
         )
 
 
@@ -334,7 +596,7 @@ def compute_swarmlm_loss(
     out: SwarmLMOutput,
     forced_cf_agent_id: Optional[int] = None,
 ) -> Tuple[torch.Tensor, Dict[str, float]]:
-    """Compute NLL + Chunk-JEPA + Orthogonality + Budget + Zero-Centered Counterfactual LOO."""
+    """Compute NLL + Chunk-JEPA + Orthogonality + Budget + Wake Homeostasis + Zero-Centered Counterfactual LOO."""
     cfg = model.config
     nll = F.cross_entropy(out.logits.reshape(-1, out.logits.shape[-1]), targets.reshape(-1))
 
@@ -349,6 +611,11 @@ def compute_swarmlm_loss(
         else torch.zeros_like(nll)
     )
     jepa = out.jepa_loss if cfg.use_jepa else torch.zeros_like(nll)
+    wake = (
+        out.wake_loss
+        if cfg.use_surprise_clock and cfg.lambda_wake > 0 and out.wake_loss is not None
+        else torch.zeros_like(nll)
+    )
 
     cf_loss = torch.zeros_like(nll)
     run_cf = (
@@ -365,7 +632,7 @@ def compute_swarmlm_loss(
             )
         u_j = cf_nll.detach() - nll
         margin_pen = F.relu(cfg.cf_margin - u_j)
-        mean_alpha_j = torch.stack([a[:, j] for a in out.step_alphas], dim=0).mean()
+        mean_alpha_j = torch.cat([a[:, j] for a in out.step_alphas], dim=0).mean()
         base_share = 1.0 / float(model.num_agents)
         target_alpha = torch.clamp(base_share + base_share * torch.tanh(4.0 * u_j.detach()), 0.08, 0.60)
         cf_loss = margin_pen + 0.5 * F.mse_loss(mean_alpha_j, target_alpha)
@@ -375,12 +642,19 @@ def compute_swarmlm_loss(
         + cfg.lambda_jepa * jepa
         + cfg.lambda_orth * orth
         + cfg.lambda_budget * budget
+        + cfg.lambda_wake * wake
         + cfg.lambda_cf * cf_loss
     )
-    return total, {
+    metrics = {
         "loss_total": float(total.detach().item()),
         "nll": float(nll.detach().item()),
         "jepa": float(jepa.detach().item()),
         "orth": float(orth.detach().item()),
         "cf": float(cf_loss.detach().item()),
     }
+    if cfg.use_surprise_clock:
+        metrics["wake_loss"] = float(wake.detach().item())
+        metrics["wake_rate"] = float(out.wake_rate or 0.0)
+        metrics["deep_rate"] = float(out.deep_burst_rate or 0.0)
+        metrics["avg_steps"] = float(out.avg_swarm_steps or 0.0)
+    return total, metrics
