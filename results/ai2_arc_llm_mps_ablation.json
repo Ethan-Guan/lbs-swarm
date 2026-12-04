@@ -1,0 +1,137 @@
+{
+  "config": {
+    "task": "ai2_arc",
+    "backbone": "HuggingFaceTB/SmolLM2-135M",
+    "data": {
+      "train_samples": 3370
+    },
+    "model": {
+      "d_model": 144
+    },
+    "training": {
+      "epochs": 18
+    }
+  },
+  "results": [
+    {
+      "model_name": "B0_SmolLM2_135M_ZeroShot",
+      "added_params": 0,
+      "num_params": 134515008,
+      "train_seconds": 0.0,
+      "id_metrics": {
+        "acc": 0.5946969985961914,
+        "loss": 0.0
+      },
+      "ood_metrics": {
+        "acc": 0.3046075105667114,
+        "loss": 0.0
+      }
+    },
+    {
+      "model_name": "V3_SmolLM2_135M_Plus_LBSSwarm",
+      "added_params": 2742633,
+      "num_params": 137257641,
+      "train_seconds": 171.9,
+      "best_val_acc": 0.5708,
+      "id_metrics": {
+        "acc": 0.6708754208754208,
+        "loss": 0.9382191892424818
+      },
+      "ood_metrics": {
+        "acc": 0.3626279863481229,
+        "loss": 1.6002941855798403
+      },
+      "ood_scaling_curve": {
+        "1": {
+          "acc": 0.3609215017064846,
+          "loss": 1.580798822051429
+        },
+        "2": {
+          "acc": 0.3626279863481229,
+          "loss": 1.5879187144517084
+        },
+        "4": {
+          "acc": 0.3626279863481229,
+          "loss": 1.6002941855798403
+        },
+        "6": {
+          "acc": 0.3643344709897611,
+          "loss": 1.6101348868002257
+        },
+        "8": {
+          "acc": 0.3651877133105802,
+          "loss": 1.617457777973735
+        }
+      },
+      "router_easy_test": {
+        "Explorer_A": 0.869,
+        "Explorer_B": 0.633,
+        "Formalizer": 0.674,
+        "Spatialist": 0.538,
+        "Memory": 0.676,
+        "Critic": 0.61
+      },
+      "router_chal_test": {
+        "Explorer_A": 0.867,
+        "Explorer_B": 0.611,
+        "Formalizer": 0.732,
+        "Spatialist": 0.533,
+        "Memory": 0.627,
+        "Critic": 0.63
+      },
+      "loo_chal_drops": {
+        "Explorer_A": 0.0009,
+        "Explorer_B": -0.0009,
+        "Formalizer": -0.0009,
+        "Spatialist": 0.0,
+        "Memory": 0.0017,
+        "Critic": -0.0009
+      }
+    },
+    {
+      "model_name": "B2_SmolLM2_135M_Plus_MonoSameParam",
+      "added_params": 2742737,
+      "num_params": 137257745,
+      "train_seconds": 40.1,
+      "best_val_acc": 0.565,
+      "id_metrics": {
+        "acc": 0.6536195286195287,
+        "loss": 0.9398780792249172
+      },
+      "ood_metrics": {
+        "acc": 0.36860068259385664,
+        "loss": 1.4541713406201515
+      }
+    },
+    {
+      "model_name": "B3_SmolLM2_135M_Plus_Mono2xParam",
+      "added_params": 5485897,
+      "num_params": 140000905,
+      "train_seconds": 71.3,
+      "best_val_acc": 0.3234,
+      "id_metrics": {
+        "acc": 0.3181818181818182,
+        "loss": 1.3858206023270836
+      },
+      "ood_metrics": {
+        "acc": 0.2909556313993174,
+        "loss": 1.3858830615522104
+      }
+    },
+    {
+      "model_name": "B1_SmolLM2_135M_Plus_LinearHead",
+      "added_params": 107281,
+      "num_params": 134622289,
+      "train_seconds": 4.7,
+      "best_val_acc": 0.5811,
+      "id_metrics": {
+        "acc": 0.6637205387205387,
+        "loss": 0.8990036136774905
+      },
+      "ood_metrics": {
+        "acc": 0.386518771331058,
+        "loss": 1.393144242592639
+      }
+    }
+  ]
+}

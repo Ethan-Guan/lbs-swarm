@@ -1,0 +1,28 @@
+# Target Testbed 2: Mini-ARC Spatial-Symbolic Grid Induction & Compositional OOD
+task: mini_arc
+device: auto
+seed: 42
+
+data:
+  train_samples: 4000
+  id_val_samples: 500
+  ood_val_samples: 500
+  num_demos: 2
+  grid_size: 6
+
+model:
+  d_model: 128
+  num_slots: 36   # 6x6 spatial layout directly activates SpatialistAgent 2D conv!
+  num_heads: 4
+  num_steps_train: 4
+  num_steps_ood_eval: 6
+  dropout: 0.05
+
+training:
+  batch_size: 32
+  epochs: 25
+  lr: 0.0015
+  lambda_orth: 0.05
+  lambda_cf: 0.20
+  cf_prob: 0.5
+  lambda_budget: 0.02

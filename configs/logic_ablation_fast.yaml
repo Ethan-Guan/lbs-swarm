@@ -1,0 +1,38 @@
+# Fast v2.1 5-Group Ablation Config — Multi-Hop Symbolic Logic & OOD Depth Extrapolation
+task: logic
+device: auto
+seed: 42
+
+data:
+  train_samples: 1500
+  id_val_samples: 360
+  ood_val_samples: 360
+  num_entities: 18
+  train_min_hops: 2
+  train_max_hops: 4
+  ood_min_hops: 5
+  ood_max_hops: 8
+  num_distractors: 6
+  max_seq_len: 32
+
+model:
+  d_model: 96
+  num_slots: 16
+  num_heads: 4
+  num_steps_train: 4
+  train_step_range: [2, 5]
+  ood_eval_steps: [2, 4, 6, 8]
+  peer_aware_critic: true
+  use_slot_gate: true
+  dropout: 0.05
+
+training:
+  batch_size: 64
+  epochs: 12
+  lr: 0.002
+  lambda_orth: 0.08
+  lambda_cf: 0.25
+  cf_prob: 0.4
+  lambda_budget: 0.02
+  lambda_mono: 0.15
+  lambda_stab: 0.05

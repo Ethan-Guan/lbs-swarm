@@ -1,0 +1,38 @@
+# Full-Scale Apple M6 MPS Config — Mini-ARC 6x6 (Axial-2D Spatialist + Fixed Zero-Centered LOO + d=128)
+task: mini_arc
+device: mps
+seed: 42
+
+data:
+  train_samples: 4000
+  id_val_samples: 400
+  ood_val_samples: 400
+  num_demos: 2
+  grid_size: 6
+
+model:
+  d_model: 128
+  num_slots: 36
+  num_heads: 4
+  num_steps_train: 4
+  train_step_range: [2, 6]
+  ood_eval_steps: [1, 2, 4, 6, 8]
+  peer_aware_critic: true
+  use_slot_gate: true
+  residual_scale: 0.35
+  dropout: 0.05
+
+training:
+  batch_size: 64
+  epochs: 25
+  lr: 0.0018
+  mono_lr: 0.0014
+  mono_2x_lr: 0.0008
+  warmup_ratio: 0.12
+  deep_step_gamma: 0.18
+  lambda_orth: 0.05
+  lambda_cf: 0.12
+  cf_prob: 0.35
+  lambda_budget: 0.02
+  lambda_mono: 0.20
+  lambda_stab: 0.0

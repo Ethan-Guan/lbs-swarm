@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LBS-Swarm Observatory — Native Multi-Agent Console</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-dot"></div>
+      <div>
+        <h1>LBS-Swarm Observatory</h1>
+        <p class="subtitle">Pure Native Latent-Blackboard Heterogeneous Swarm · Zero Pretrained Base Model</p>
+      </div>
+    </div>
+    <div class="status-pills">
+      <span class="pill" id="device-pill">Device: ...</span>
+      <span class="pill" id="ckpt-pill">Checkpoint: ...</span>
+      <button class="btn btn-ghost" id="reload-btn" title="Reload newest trained checkpoints">↻ Reload Weights</button>
+    </div>
+  </header>
+
+  <nav class="tab-bar">
+    <button class="tab active" data-tab="mini_arc">Mini-ARC 6×6 Spatial Swarm</button>
+    <button class="tab" data-tab="logic">Multi-Hop Symbolic Logic</button>
+    <button class="tab" data-tab="code_bug">Python Code Bug (v3.0 Dynamic)</button>
+    <button class="tab" data-tab="benchmarks">Ablation Leaderboard (M1–M5)</button>
+  </nav>
+
+  <main class="container">
+    <!-- INTERACTIVE DELIBERATION WORKSPACE -->
+    <section id="workspace-view">
+      <div class="controls-card">
+        <div class="control-group">
+          <label>Seed</label>
+          <div class="seed-row">
+            <input type="number" id="seed-input" value="42" min="0" max="99999" />
+            <button class="btn btn-secondary" id="rand-seed-btn">🎲 Random</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <label>Deliberation Steps T: <strong id="steps-val">6</strong></label>
+          <input type="range" id="steps-slider" min="1" max="10" value="6" />
+        </div>
+
+        <div class="control-group" id="arc-ood-group">
+          <label>Split Mode</label>
+          <select id="arc-ood-select">
+            <option value="false">ID (Atomic + Train Combos)</option>
+            <option value="true">OOD (Unseen Compositional Pairs)</option>
+          </select>
+        </div>
+
+        <div class="control-group hidden" id="logic-hop-group">
+          <label>Hop Depth (ID: 2–4, OOD: 5–8)</label>
+          <select id="logic-hop-select">
+            <option value="2,4">ID (2–4 Hops)</option>
+            <option value="5,8" selected>OOD Extrapolation (5–8 Hops)</option>
+          </select>
+        </div>
+
+        <div class="control-group hidden" id="code-cat-group">
+          <label>Bug Category & Code Length</label>
+          <div class="seed-row">
+            <select id="code-cat-select">
+              <option value="">Any Category</option>
+              <option value="loop_off_by_one">loop_off_by_one</option>
+              <option value="cond_cmp_flip">cond_cmp_flip</option>
+              <option value="arith_op_flip">arith_op_flip</option>
+              <option value="wrong_var_ref">wrong_var_ref</option>
+              <option value="no_bug">no_bug (Clean)</option>
+            </select>
+            <select id="code-ood-select">
+              <option value="false">ID (6–9 Lines)</option>
+              <option value="true">OOD (10–12 Lines)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <label>Adaptive Early Exit</label>
+          <label class="toggle-wrap">
+            <input type="checkbox" id="early-stop-chk" />
+            <span>Stop on Convergence</span>
+          </label>
+        </div>
+
+        <div class="control-group action-group">
+          <button class="btn btn-primary" id="run-btn">▶ Run Deliberation</button>
+        </div>
+      </div>
+
+      <!-- ONE-CLICK COUNTERFACTUAL LOO FAULT INJECTION BAR -->
+      <div class="fault-bar">
+        <span class="fault-label">⚡ Counterfactual Fault Injection (Silence 1 Agent & Compare Side-by-Side):</span>
+        <div class="fault-buttons" id="fault-buttons">
+          <button class="fault-btn active" data-agent="">All 4 Active</button>
+          <button class="fault-btn" data-agent="0">Silence Explorer</button>
+          <button class="fault-btn" data-agent="1">Silence Formalizer</button>
+          <button class="fault-btn" data-agent="2">Silence Spatialist</button>
+          <button class="fault-btn" data-agent="3">Silence Critic</button>
+        </div>
+      </div>
+
+      <div class="grid-layout">
+        <!-- LEFT: TASK STAGE -->
+        <div class="card stage-card">
+          <div class="card-header">
+            <h2 id="stage-title">Mini-ARC 6×6 Blackboard Evolution</h2>
+            <div class="badge-row" id="stage-badges"></div>
+          </div>
+
+          <!-- Step scrubber -->
+          <div class="scrubber-bar">
+            <button class="btn btn-secondary" id="play-btn">▶ Play Steps</button>
+            <input type="range" id="step-scrubber" min="0" max="5" value="5" />
+            <span class="step-indicator" id="step-indicator">Step 6 / 6</span>
+          </div>
+
+          <div id="mini-arc-stage"></div>
+          <div id="logic-stage" class="hidden"></div>
+          <div id="code-bug-stage" class="hidden"></div>
+        </div>
+
+        <!-- RIGHT: SWARM TELEMETRY -->
+        <div class="card telemetry-card">
+          <div class="card-header">
+            <h2>Blackboard Telemetry & Write Auction</h2>
+          </div>
+
+          <div class="chart-block hidden" id="router-block">
+            <h3>v3.0 Dynamic Team Router (Top-4 Active out of 6 Gene Pool)</h3>
+            <div id="router-badges" class="router-grid"></div>
+          </div>
+
+          <div class="chart-block">
+            <h3>Agent Write Bid Weights (αᵢ across Steps)</h3>
+            <div class="legend" id="agent-legend">
+              <span class="leg"><i style="background:#38bdf8"></i>Explorer</span>
+              <span class="leg"><i style="background:#a78bfa"></i>Formalizer</span>
+              <span class="leg"><i style="background:#34d399"></i>Spatialist</span>
+              <span class="leg"><i style="background:#fb7185"></i>Critic</span>
+            </div>
+            <svg id="bid-chart" viewBox="0 0 420 175" class="svg-chart"></svg>
+          </div>
+
+          <div class="chart-block">
+            <h3>Blackboard Convergence (‖ΔB‖ / ‖B‖) & Pairwise Cosine Sim</h3>
+            <svg id="conv-chart" viewBox="0 0 420 140" class="svg-chart"></svg>
+          </div>
+
+          <div class="cf-summary hidden" id="cf-summary"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BENCHMARKS LEADERBOARD VIEW -->
+    <section id="benchmarks-view" class="hidden">
+      <div class="card">
+        <div class="card-header">
+          <h2>Saved Ablation Benchmark Suites (results/*.json)</h2>
+          <button class="btn btn-secondary" id="refresh-bench-btn">↻ Refresh</button>
+        </div>
+        <div id="benchmarks-content">Loading benchmark reports...</div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,144 @@
+"""Budgeted Write Arbiter: novelty+confidence auction gate, early exit, and LOO masking."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+
+@dataclass
+class ArbiterStepOutput:
+    """Outputs of a single blackboard arbitration & update step."""
+
+    next_blackboard: torch.Tensor  # (B, S, d)
+    bid_weights: torch.Tensor  # (B, K)
+    bid_logits: torch.Tensor  # (B, K)
+    convergence_delta: torch.Tensor  # (B,) relative Frobenius change
+    delta_norms: torch.Tensor  # (B, K) RMS norm of each agent's proposal
+
+
+class WriteArbiter(nn.Module):
+    """
+    Arbitrates concurrent agent writes to the shared latent blackboard via budgeted bidding
+    plus a v2.1 slot-wise convergence gate for fixed-point equilibrium stability.
+    """
+
+    def __init__(
+        self,
+        d_model: int,
+        num_agents: int,
+        temperature: float = 1.0,
+        residual_scale: float = 0.5,
+        use_slot_gate: bool = True,
+    ) -> None:
+        super().__init__()
+        self.d_model = d_model
+        self.num_agents = num_agents
+        self.temperature = temperature
+        self.use_slot_gate = use_slot_gate
+
+        # Learnable residual gain initialized around residual_scale for smooth dynamics.
+        self.residual_gain = nn.Parameter(torch.tensor(float(residual_scale)))
+
+        # Bid scorer takes: [pooled_delta (d), pooled_board (d), novelty (1), rms_norm (1)].
+        self.bid_net = nn.Sequential(
+            nn.Linear(d_model * 2 + 2, d_model),
+            nn.GELU(),
+            nn.Linear(d_model, 1),
+        )
+        # v2.1 Slot-wise equilibrium update gate z^(t) ∈ (0, 1)^(B × S × d):
+        # lets resolved slots lock in cleanly while unresolved slots continue deliberating.
+        if use_slot_gate:
+            self.slot_gate = nn.Sequential(
+                nn.Linear(d_model * 2, d_model),
+                nn.GELU(),
+                nn.Linear(d_model, d_model),
+            )
+            # v2.2 neutral init (0.0 -> sigmoid = 0.5) encourages gradual incremental multi-step refinement.
+            nn.init.constant_(self.slot_gate[-1].bias, 0.0)
+        self.board_norm = nn.LayerNorm(d_model)
+
+    def forward(
+        self,
+        blackboard: torch.Tensor,
+        deltas: torch.Tensor,
+        mask_agent_id: Optional[int] = None,
+        team_mask: Optional[torch.Tensor] = None,
+    ) -> ArbiterStepOutput:
+        """
+        Args:
+            blackboard: Current blackboard B^(t-1) of shape (B, S, d).
+            deltas: Candidate updates from K agents of shape (B, K, S, d).
+            mask_agent_id: Optional agent index in [0, K-1] to silence (for LOO credit or fault injection).
+            team_mask: Optional (B, K) straight-through team selection mask from v3.0 SwarmTeamRouter.
+        """
+        bsz, num_agents, num_slots, d_model = deltas.shape
+        assert num_agents == self.num_agents, f"Expected {self.num_agents} agents, got {num_agents}"
+
+        # Pool blackboard and proposals across slots.
+        board_pool = blackboard.mean(dim=1)  # (B, d)
+        board_pool_exp = board_pool.unsqueeze(1).expand(bsz, num_agents, d_model)  # (B, K, d)
+        delta_pool = deltas.mean(dim=2)  # (B, K, d)
+
+        # Novelty feature: 1 - cosine_similarity(vec(delta_i), vec(blackboard)).
+        flat_board = blackboard.reshape(bsz, 1, num_slots * d_model)
+        flat_deltas = deltas.reshape(bsz, num_agents, num_slots * d_model)
+        cos_sim = F.cosine_similarity(flat_deltas, flat_board, dim=-1, eps=1e-6)  # (B, K)
+        novelty = (1.0 - cos_sim).unsqueeze(-1)  # (B, K, 1)
+
+        # RMS proposal energy feature.
+        delta_rms = torch.sqrt(flat_deltas.pow(2).mean(dim=-1) + 1e-6)  # (B, K)
+        energy = delta_rms.unsqueeze(-1)  # (B, K, 1)
+
+        bid_features = torch.cat([delta_pool, board_pool_exp, novelty, energy], dim=-1)
+        bid_logits = self.bid_net(bid_features).squeeze(-1)  # (B, K)
+
+        scaled_logits = bid_logits / max(self.temperature, 1e-3)
+        if team_mask is not None:
+            inactive = team_mask.detach() < 0.5
+            scaled_logits = scaled_logits.masked_fill(inactive, -1e9)
+        if mask_agent_id is not None:
+            if not (0 <= mask_agent_id < num_agents):
+                raise ValueError(f"mask_agent_id={mask_agent_id} out of range [0, {num_agents - 1}]")
+            mask = torch.zeros_like(scaled_logits, dtype=torch.bool)
+            mask[:, mask_agent_id] = True
+            scaled_logits = scaled_logits.masked_fill(mask, -1e9)
+
+        bid_weights = F.softmax(scaled_logits, dim=-1)  # (B, K)
+        if team_mask is not None:
+            # Multiply by STE team_mask so gradients flow smoothly back into SwarmTeamRouter!
+            bid_weights = bid_weights * team_mask
+        if mask_agent_id is not None:
+            zero_mask = torch.ones_like(bid_weights)
+            zero_mask[:, mask_agent_id] = 0.0
+            bid_weights = bid_weights * zero_mask
+
+        if team_mask is not None or mask_agent_id is not None:
+            bid_weights = bid_weights / (bid_weights.sum(dim=-1, keepdim=True) + 1e-8)
+
+        # Weighted aggregation over agents: (B, K, 1, 1) * (B, K, S, d) -> (B, S, d).
+        weighted_delta = (bid_weights.unsqueeze(-1).unsqueeze(-1) * deltas).sum(dim=1)
+        if self.use_slot_gate:
+            z_gate = torch.sigmoid(self.slot_gate(torch.cat([blackboard, weighted_delta], dim=-1)))
+            effective_delta = z_gate * weighted_delta
+        else:
+            effective_delta = weighted_delta
+
+        next_blackboard = self.board_norm(blackboard + self.residual_gain * effective_delta)
+
+        # Relative Frobenius state change for adaptive compute early exit.
+        diff_norm = (next_blackboard - blackboard).reshape(bsz, -1).norm(dim=-1)
+        prev_norm = blackboard.reshape(bsz, -1).norm(dim=-1) + 1e-6
+        convergence_delta = diff_norm / prev_norm
+
+        return ArbiterStepOutput(
+            next_blackboard=next_blackboard,
+            bid_weights=bid_weights,
+            bid_logits=bid_logits,
+            convergence_delta=convergence_delta,
+            delta_norms=delta_rms,
+        )

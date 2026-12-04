@@ -1,0 +1,260 @@
+{
+  "config": {
+    "task": "logic",
+    "device": "auto",
+    "seed": 42,
+    "data": {
+      "train_samples": 1500,
+      "id_val_samples": 360,
+      "ood_val_samples": 360,
+      "num_entities": 18,
+      "train_min_hops": 2,
+      "train_max_hops": 4,
+      "ood_min_hops": 5,
+      "ood_max_hops": 8,
+      "num_distractors": 6,
+      "max_seq_len": 32
+    },
+    "model": {
+      "d_model": 96,
+      "num_slots": 16,
+      "num_heads": 4,
+      "num_steps_train": 4,
+      "train_step_range": [
+        2,
+        6
+      ],
+      "ood_eval_steps": [
+        1,
+        2,
+        4,
+        6,
+        8
+      ],
+      "peer_aware_critic": true,
+      "use_slot_gate": true,
+      "residual_scale": 0.35,
+      "dropout": 0.05
+    },
+    "training": {
+      "batch_size": 64,
+      "epochs": 12,
+      "lr": 0.0018,
+      "mono_lr": 0.0015,
+      "mono_2x_lr": 0.0008,
+      "warmup_ratio": 0.12,
+      "deep_step_gamma": 0.18,
+      "lambda_orth": 0.05,
+      "lambda_cf": 0.1,
+      "cf_prob": 0.4,
+      "lambda_budget": 0.02,
+      "lambda_mono": 0.2,
+      "lambda_stab": 0.0
+    }
+  },
+  "results": [
+    {
+      "model_name": "M5_LBS_Swarm_v2.2_Ours",
+      "num_params": 903270,
+      "train_seconds": 158.480973625,
+      "final_train_loss": 0.34813714027404785,
+      "id_metrics": {
+        "loss": 0.3715287198623021,
+        "acc": 0.8322916626930237,
+        "avg_steps": 4.0
+      },
+      "ood_metrics": {
+        "loss": 0.8587779998779297,
+        "acc": 0.7333333293596903,
+        "avg_steps": 4.0
+      },
+      "ood_scaling_curve": {
+        "1": {
+          "loss": 0.8386351068814596,
+          "acc": 0.7255208293596903,
+          "avg_steps": 1.0
+        },
+        "2": {
+          "loss": 0.8455857038497925,
+          "acc": 0.7307291626930237,
+          "avg_steps": 2.0
+        },
+        "4": {
+          "loss": 0.8587779998779297,
+          "acc": 0.7333333293596903,
+          "avg_steps": 4.0
+        },
+        "6": {
+          "loss": 0.8706858853499094,
+          "acc": 0.7333333293596903,
+          "avg_steps": 6.0
+        },
+        "8": {
+          "loss": 0.8812350531419119,
+          "acc": 0.7265625,
+          "avg_steps": 8.0
+        }
+      },
+      "loo_ablation_drop": {
+        "Explorer": 0.0,
+        "Formalizer": 0.0,
+        "Spatialist": 0.0,
+        "Critic": 0.0
+      },
+      "mean_bid_weights": {
+        "Explorer": 0.3973,
+        "Formalizer": 0.2813,
+        "Spatialist": 0.3198,
+        "Critic": 0.0016
+      }
+    },
+    {
+      "model_name": "M4_Ablation_NoCredit",
+      "num_params": 903270,
+      "train_seconds": 147.37524779100002,
+      "final_train_loss": 0.16244785487651825,
+      "id_metrics": {
+        "loss": 0.36322303613026935,
+        "acc": 0.8338541686534882,
+        "avg_steps": 4.0
+      },
+      "ood_metrics": {
+        "loss": 0.4615590025981267,
+        "acc": 0.8052083353201548,
+        "avg_steps": 4.0
+      },
+      "ood_scaling_curve": {
+        "1": {
+          "loss": 0.47758813699086505,
+          "acc": 0.8052083353201548,
+          "avg_steps": 1.0
+        },
+        "2": {
+          "loss": 0.4720785667498906,
+          "acc": 0.8052083353201548,
+          "avg_steps": 2.0
+        },
+        "4": {
+          "loss": 0.4615590025981267,
+          "acc": 0.8052083353201548,
+          "avg_steps": 4.0
+        },
+        "6": {
+          "loss": 0.4516941209634145,
+          "acc": 0.8052083353201548,
+          "avg_steps": 6.0
+        },
+        "8": {
+          "loss": 0.44243575632572174,
+          "acc": 0.8078125019868215,
+          "avg_steps": 8.0
+        }
+      },
+      "loo_ablation_drop": {
+        "Explorer": 0.0,
+        "Formalizer": 0.0026,
+        "Spatialist": 0.0026,
+        "Critic": 0.0
+      },
+      "mean_bid_weights": {
+        "Explorer": 0.2411,
+        "Formalizer": 0.254,
+        "Spatialist": 0.2489,
+        "Critic": 0.256
+      }
+    },
+    {
+      "model_name": "M3_Homogeneous_Swarm",
+      "num_params": 782022,
+      "train_seconds": 66.23070712499998,
+      "final_train_loss": 0.1505744606256485,
+      "id_metrics": {
+        "loss": 0.41654114921887714,
+        "acc": 0.8104166686534882,
+        "avg_steps": 4.0
+      },
+      "ood_metrics": {
+        "loss": 0.4534597744544347,
+        "acc": 0.7979166706403097,
+        "avg_steps": 4.0
+      },
+      "ood_scaling_curve": {
+        "1": {
+          "loss": 0.4624664982159932,
+          "acc": 0.795312503973643,
+          "avg_steps": 1.0
+        },
+        "2": {
+          "loss": 0.45855844517548877,
+          "acc": 0.795312503973643,
+          "avg_steps": 2.0
+        },
+        "4": {
+          "loss": 0.4534597744544347,
+          "acc": 0.7979166706403097,
+          "avg_steps": 4.0
+        },
+        "6": {
+          "loss": 0.45221857726573944,
+          "acc": 0.7979166706403097,
+          "avg_steps": 6.0
+        },
+        "8": {
+          "loss": 0.4548832525809606,
+          "acc": 0.803125003973643,
+          "avg_steps": 8.0
+        }
+      },
+      "loo_ablation_drop": {
+        "HomoAgent_0": 0.0,
+        "HomoAgent_1": 0.0,
+        "HomoAgent_2": -0.0104,
+        "HomoAgent_3": 0.0
+      },
+      "mean_bid_weights": {
+        "HomoAgent_0": 0.2809,
+        "HomoAgent_1": 0.2713,
+        "HomoAgent_2": 0.3447,
+        "HomoAgent_3": 0.1031
+      }
+    },
+    {
+      "model_name": "M1_Monolithic_SameParam",
+      "num_params": 903460,
+      "train_seconds": 33.74409204199998,
+      "final_train_loss": 0.3130080997943878,
+      "id_metrics": {
+        "loss": 0.3317871689796448,
+        "acc": 0.8171874980131785,
+        "avg_steps": 1.0
+      },
+      "ood_metrics": {
+        "loss": 0.40015915036201477,
+        "acc": 0.7979166706403097,
+        "avg_steps": 1.0
+      },
+      "ood_scaling_curve": null,
+      "loo_ablation_drop": null,
+      "mean_bid_weights": null
+    },
+    {
+      "model_name": "M2_Monolithic_2xParam",
+      "num_params": 1807372,
+      "train_seconds": 53.91822120799998,
+      "final_train_loss": 0.3481171727180481,
+      "id_metrics": {
+        "loss": 0.32237763454516727,
+        "acc": 0.8385416666666666,
+        "avg_steps": 1.0
+      },
+      "ood_metrics": {
+        "loss": 0.32320284595092136,
+        "acc": 0.826562503973643,
+        "avg_steps": 1.0
+      },
+      "ood_scaling_curve": null,
+      "loo_ablation_drop": null,
+      "mean_bid_weights": null
+    }
+  ]
+}

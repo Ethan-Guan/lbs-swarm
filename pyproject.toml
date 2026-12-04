@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lbs-swarm"
+version = "0.2.0"
+description = "Pure Native Latent-Blackboard Heterogeneous Swarm (From-Scratch Multi-Agent Neural Paradigm)"
+readme = "docs/ENGINEERING_DESIGN.md"
+requires-python = ">=3.9"
+dependencies = [
+    "torch>=2.2.0",
+    "numpy>=1.24.0",
+    "pyyaml>=6.0",
+    "fastapi>=0.110.0",
+    "uvicorn>=0.27.0",
+    "pytest>=8.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
