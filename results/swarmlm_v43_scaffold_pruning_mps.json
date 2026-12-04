@@ -1,0 +1,357 @@
+{
+  "protocol": "v4.3 Developmental Scaffold Pruning (4ep Quad -> Prune Explorer -> 2ep Recovery)",
+  "pre_prune": {
+    "params": 4963650,
+    "train_seconds": 689.0,
+    "test_metrics": {
+      "nll": 4.7119,
+      "ppl": 111.26,
+      "bpb": 1.9483,
+      "early_ppl": 113.69,
+      "late_ppl": 108.88
+    },
+    "throughput_tok_s": 85147.2,
+    "mean_bid_weights": {
+      "Explorer": 0.0386,
+      "Formalizer": 0.314,
+      "Memory": 0.4136,
+      "Critic": 0.2338
+    }
+  },
+  "zero_shot_post_prune": {
+    "freed_params": 248960,
+    "params": 4714690,
+    "test_metrics": {
+      "nll": 4.7129,
+      "ppl": 111.37,
+      "bpb": 1.9487,
+      "early_ppl": 113.85,
+      "late_ppl": 108.95
+    },
+    "throughput_tok_s": 89568.0,
+    "throughput_gain_pct": 5.19
+  },
+  "final_pruned_v43": {
+    "params": 4714690,
+    "recovery_seconds": 321.3,
+    "test_metrics": {
+      "nll": 4.5418,
+      "ppl": 93.86,
+      "bpb": 1.878,
+      "early_ppl": 96.04,
+      "late_ppl": 91.72
+    },
+    "test_time_scaling": {
+      "1": {
+        "nll": 4.5418,
+        "ppl": 93.86,
+        "bpb": 1.878,
+        "early_ppl": 96.04,
+        "late_ppl": 91.72
+      },
+      "2": {
+        "nll": 4.5423,
+        "ppl": 93.9,
+        "bpb": 1.8782,
+        "early_ppl": 96.07,
+        "late_ppl": 91.79
+      },
+      "3": {
+        "nll": 4.5429,
+        "ppl": 93.96,
+        "bpb": 1.8784,
+        "early_ppl": 96.13,
+        "late_ppl": 91.84
+      },
+      "4": {
+        "nll": 4.5433,
+        "ppl": 94.0,
+        "bpb": 1.8786,
+        "early_ppl": 96.18,
+        "late_ppl": 91.87
+      }
+    },
+    "loo_ppl_increase": {
+      "Formalizer": 0.09,
+      "Memory": 0.94,
+      "Critic": 0.28
+    },
+    "mean_bid_weights": {
+      "Formalizer": 0.2791,
+      "Memory": 0.5995,
+      "Critic": 0.1213
+    }
+  },
+  "logit_lens_samples": [
+    {
+      "chunk_idx": 1,
+      "board_top_tokens": [
+        ".",
+        ",",
+        "ing",
+        "in",
+        "b"
+      ],
+      "agent_top_tokens": {
+        "Formalizer": [
+          "''",
+          "\ufffd",
+          "=",
+          "ternational",
+          "-@"
+        ],
+        "Memory": [
+          ".",
+          "b",
+          ",",
+          "e",
+          "in"
+        ],
+        "Critic": [
+          ",",
+          "and",
+          "of",
+          "ing",
+          "in"
+        ]
+      },
+      "bid_weights": {
+        "Formalizer": 0.1643,
+        "Memory": 0.6908,
+        "Critic": 0.1449
+      },
+      "delta_norms": {
+        "Formalizer": 27.1921,
+        "Memory": 29.3877,
+        "Critic": 50.231
+      },
+      "max_norm_ratio": 1.411,
+      "source_chunk_text": " = Robert Boulter =    Robert Boulter is an English film"
+    },
+    {
+      "chunk_idx": 2,
+      "board_top_tokens": [
+        ".",
+        ",",
+        "ing",
+        "b",
+        "in"
+      ],
+      "agent_top_tokens": {
+        "Formalizer": [
+          "''",
+          "=",
+          "\ufffd",
+          "-@",
+          "ternational"
+        ],
+        "Memory": [
+          ".",
+          "j",
+          "T",
+          "Street",
+          "ceed"
+        ],
+        "Critic": [
+          ",",
+          "and",
+          "ing",
+          "of",
+          "in"
+        ]
+      },
+      "bid_weights": {
+        "Formalizer": 0.1266,
+        "Memory": 0.6793,
+        "Critic": 0.1941
+      },
+      "delta_norms": {
+        "Formalizer": 32.0273,
+        "Memory": 21.5142,
+        "Critic": 53.0624
+      },
+      "max_norm_ratio": 1.493,
+      "source_chunk_text": " , television and theatre actor . He had a guest @-@ starring"
+    },
+    {
+      "chunk_idx": 3,
+      "board_top_tokens": [
+        ".",
+        ",",
+        "b",
+        "ing",
+        "in"
+      ],
+      "agent_top_tokens": {
+        "Formalizer": [
+          "=",
+          "\ufffd",
+          "Febru",
+          "estab",
+          "-@"
+        ],
+        "Memory": [
+          ".",
+          "b",
+          ",",
+          "a",
+          "K"
+        ],
+        "Critic": [
+          ",",
+          ".",
+          "and",
+          "in",
+          "ing"
+        ]
+      },
+      "bid_weights": {
+        "Formalizer": 0.1099,
+        "Memory": 0.7102,
+        "Critic": 0.1799
+      },
+      "delta_norms": {
+        "Formalizer": 33.1398,
+        "Memory": 21.8622,
+        "Critic": 52.6023
+      },
+      "max_norm_ratio": 1.467,
+      "source_chunk_text": " role on the television series The Bill in 2000 . This was followed by a star"
+    },
+    {
+      "chunk_idx": 4,
+      "board_top_tokens": [
+        ".",
+        ",",
+        "ing",
+        "b",
+        "in"
+      ],
+      "agent_top_tokens": {
+        "Formalizer": [
+          "contro",
+          "-@",
+          "toget",
+          ",@",
+          "&"
+        ],
+        "Memory": [
+          ".",
+          "D",
+          "were",
+          "are",
+          "Street"
+        ],
+        "Critic": [
+          ",",
+          "and",
+          "ing",
+          "of",
+          "in"
+        ]
+      },
+      "bid_weights": {
+        "Formalizer": 0.2059,
+        "Memory": 0.6554,
+        "Critic": 0.1388
+      },
+      "delta_norms": {
+        "Formalizer": 26.5366,
+        "Memory": 18.8615,
+        "Critic": 51.1523
+      },
+      "max_norm_ratio": 1.589,
+      "source_chunk_text": "ring role in the play Herons written by Simon Stephens , which"
+    },
+    {
+      "chunk_idx": 5,
+      "board_top_tokens": [
+        ".",
+        ",",
+        "b",
+        "ing",
+        "in"
+      ],
+      "agent_top_tokens": {
+        "Formalizer": [
+          "Febru",
+          "=",
+          "\ufffd",
+          "+",
+          "?"
+        ],
+        "Memory": [
+          "b",
+          ".",
+          ",",
+          "in",
+          "a"
+        ],
+        "Critic": [
+          ",",
+          "and",
+          ".",
+          "in",
+          "of"
+        ]
+      },
+      "bid_weights": {
+        "Formalizer": 0.1401,
+        "Memory": 0.7043,
+        "Critic": 0.1556
+      },
+      "delta_norms": {
+        "Formalizer": 29.3175,
+        "Memory": 22.4643,
+        "Critic": 51.8768
+      },
+      "max_norm_ratio": 1.501,
+      "source_chunk_text": " was performed in 2001 at the Royal Court Theatre . He had a gu"
+    },
+    {
+      "chunk_idx": 6,
+      "board_top_tokens": [
+        ".",
+        ",",
+        "b",
+        "ing",
+        "in"
+      ],
+      "agent_top_tokens": {
+        "Formalizer": [
+          "''",
+          "Febru",
+          "\ufffd",
+          "=",
+          "ternational"
+        ],
+        "Memory": [
+          ".",
+          "b",
+          "a",
+          ",",
+          "D"
+        ],
+        "Critic": [
+          ",",
+          "of",
+          "and",
+          "in",
+          "ing"
+        ]
+      },
+      "bid_weights": {
+        "Formalizer": 0.1706,
+        "Memory": 0.6806,
+        "Critic": 0.1488
+      },
+      "delta_norms": {
+        "Formalizer": 27.0416,
+        "Memory": 19.6766,
+        "Critic": 46.8519
+      },
+      "max_norm_ratio": 1.502,
+      "source_chunk_text": "est role in the television series Judge John Deed in 2002 . In"
+    }
+  ]
+}

@@ -192,3 +192,64 @@ def test_swarmlm_v42_complementary_triad_causality_and_grads() -> None:
     for name, p in model.named_parameters():
         assert p.grad is not None and torch.isfinite(p.grad).all()
         assert p.grad.abs().sum().item() > 0.0, f"Zero grad on v4.2 triad {name}"
+
+
+def test_swarmlm_v43_structural_pruning_and_logit_lens_probe() -> None:
+    """Verify v4.3 prune_agent('Explorer') physically frees params, stays causal, and works with LogitLens."""
+    from lbs_swarm.lm import BlackboardLogitLens
+
+    torch.manual_seed(4)
+    cfg = SwarmLMConfig(
+        vocab_size=128,
+        d_model=64,
+        d_swarm=32,
+        num_heads=4,
+        d_ff=128,
+        stem_layers=2,
+        upper_layers=2,
+        chunk_size=4,
+        num_slots=4,
+        num_delib_steps=1,
+        agent_roster="quad",
+        dropout=0.0,
+        cf_prob=1.0,
+    )
+    model = SwarmLM(cfg)
+    before_params = count_parameters(model)
+    assert model.agent_names == ["Explorer", "Formalizer", "Memory", "Critic"]
+
+    # Physically prune Explorer after developmental bootstrap
+    freed = model.prune_agent("Explorer")
+    after_params = count_parameters(model)
+    assert freed > 0 and before_params - after_params == freed
+    assert model.num_agents == 3
+    assert model.agent_names == ["Formalizer", "Memory", "Critic"]
+
+    # Verify strict causality and gradients STILL hold after structural pruning!
+    model.eval()
+    x1 = torch.randint(0, 128, (1, 16))
+    x2 = x1.clone()
+    x2[:, 8] = (x2[:, 8] + 7) % 128
+    with torch.no_grad():
+        l1 = model(x1).logits
+        l2 = model(x2).logits
+    assert (l1[:, :8, :] - l2[:, :8, :]).abs().max().item() < 1e-5
+
+    # Verify zero-overhead Logit Lens semantic probe decodes all 3 remaining agents cleanly
+    probe = BlackboardLogitLens(model, decode_token_fn=lambda tid: f"w{tid}")
+    snaps = probe.inspect_sequence(x1, top_k=4)
+    assert len(snaps) == 3  # 4 chunks -> 3 chunk boundaries
+    for sn in snaps:
+        assert len(sn.board_top_tokens) == 4
+        assert set(sn.agent_top_tokens.keys()) == {"Formalizer", "Memory", "Critic"}
+        assert abs(sum(sn.bid_weights.values()) - 1.0) < 1e-3
+
+    # Verify post-pruning recovery training step flows finite non-zero gradients to all remaining params
+    model.train()
+    y = torch.randint(0, 128, (1, 16))
+    out = model(x1)
+    loss, _ = compute_swarmlm_loss(model, x1, y, out, forced_cf_agent_id=1)
+    loss.backward()
+    for name, p in model.named_parameters():
+        assert p.grad is not None and torch.isfinite(p.grad).all()
+        assert p.grad.abs().sum().item() > 0.0, f"Zero grad post-prune on {name}"

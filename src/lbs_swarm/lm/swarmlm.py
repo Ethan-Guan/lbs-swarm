@@ -174,6 +174,33 @@ class SwarmLM(nn.Module):
     def _init_weights(self) -> None:
         nn.init.normal_(self.tok_emb.weight, mean=0.0, std=0.02)
 
+    def prune_agent(self, agent_name: str) -> int:
+        """
+        v4.3 Developmental Scaffold Pruning (Synaptic Pruning):
+        Physically removes a retired specialist (e.g. 'Explorer') AFTER developmental bootstrap,
+        preserving all trained weights of remaining agents, WriteArbiter, stem, upper, and JEPA!
+
+        Returns:
+            Number of parameters physically freed.
+        """
+        if agent_name not in self.agent_names:
+            raise ValueError(f"Agent '{agent_name}' not found in {self.agent_names}")
+        if self.num_agents <= 2:
+            raise ValueError("Cannot prune below 2 agents.")
+        if agent_name == "Critic":
+            raise ValueError("Pruning the Peer-Aware Critic is unsupported by prune_agent().")
+
+        idx = self.agent_names.index(agent_name)
+        freed_params = sum(p.numel() for p in self.agents[idx].parameters())
+
+        # Remove module from ModuleList and update roster metadata + arbiter count.
+        # Note: WriteArbiter's bid_net is agent-agnostic (shared weights per agent), so it needs zero surgery!
+        del self.agents[idx]
+        self.num_agents = len(self.agents)
+        self.agent_names = [a.name for a in self.agents]
+        self.arbiter.num_agents = self.num_agents
+        return freed_params
+
     def _deliberate_chunk(
         self,
         board: torch.Tensor,
