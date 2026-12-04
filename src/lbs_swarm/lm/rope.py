@@ -112,9 +112,9 @@ class CausalTransformerBlock(nn.Module):
 
 class BlackboardConditionedCausalBlock(nn.Module):
     """
-    System-1 Upper Decoder Block conditioned strictly causally on the Slow Swarm's per-chunk blackboard.
-    Chunk c tokens cross-attend ONLY to B^(c) (computed strictly from chunks 0..c-1),
-    followed by full-sequence causal self-attention and SwiGLU FFN.
+    v4.1 System-1 Upper Decoder Block conditioned strictly causally on the Slow Swarm's
+    per-chunk bottleneck blackboard B^(c) ∈ R^(S × d_swarm).
+    Uses bottleneck cross-attention + channel-wise learnable residual gate bb_gate ∈ R^d.
     """
 
     def __init__(
@@ -122,16 +122,24 @@ class BlackboardConditionedCausalBlock(nn.Module):
         d_model: int,
         num_heads: int,
         d_ff: int,
+        d_swarm: int = 0,
         dropout: float = 0.05,
     ) -> None:
         super().__init__()
+        self.d_model = d_model
+        self.d_swarm = d_swarm if d_swarm > 0 else d_model
+        self.use_bottleneck = self.d_swarm != d_model
+
         self.bb_q_norm = nn.LayerNorm(d_model)
-        self.bb_kv_norm = nn.LayerNorm(d_model)
+        self.bb_kv_norm = nn.LayerNorm(self.d_swarm)
+        if self.use_bottleneck:
+            self.bb_q_down = nn.Linear(d_model, self.d_swarm, bias=False)
+            self.bb_out_up = nn.Linear(self.d_swarm, d_model, bias=False)
         self.bb_cross = nn.MultiheadAttention(
-            embed_dim=d_model, num_heads=num_heads, dropout=dropout, batch_first=True
+            embed_dim=self.d_swarm, num_heads=num_heads, dropout=dropout, batch_first=True
         )
-        # Learnable gate starts near zero for smooth residual integration of blackboard plans.
-        self.bb_gate = nn.Parameter(torch.tensor(0.2))
+        # v4.1 channel-wise learnable residual gate (lets syntax vs semantic channels blend selectively).
+        self.bb_gate = nn.Parameter(torch.full((d_model,), 0.2))
 
         self.attn_norm = nn.LayerNorm(d_model)
         self.attn = CausalSelfAttention(d_model, num_heads, dropout=dropout)
@@ -147,8 +155,8 @@ class BlackboardConditionedCausalBlock(nn.Module):
     ) -> torch.Tensor:
         """
         Args:
-            x: Token representations (B, L, d).
-            chunk_boards: Strictly causal per-chunk blackboards (B, N_c, S, d),
+            x: Token representations (B, L, d_model).
+            chunk_boards: Strictly causal per-chunk blackboards (B, N_c, S, d_swarm),
                 where chunk_boards[:, c] was computed ONLY from chunks < c.
             chunk_size: Number of tokens per chunk C.
         """
@@ -156,19 +164,21 @@ class BlackboardConditionedCausalBlock(nn.Module):
         num_chunks = chunk_boards.shape[1]
         num_slots = chunk_boards.shape[2]
 
-        # Pad tail if seq_len is not an exact multiple of chunk_size (supports arbitrary eval lengths)
         pad_len = num_chunks * chunk_size - seq_len
-        if pad_len > 0:
-            x_padded = F.pad(x, (0, 0, 0, pad_len))
-        else:
-            x_padded = x
+        x_padded = F.pad(x, (0, 0, 0, pad_len)) if pad_len > 0 else x
 
-        q = self.bb_q_norm(x_padded).reshape(bsz * num_chunks, chunk_size, d)
-        kv = self.bb_kv_norm(chunk_boards).reshape(bsz * num_chunks, num_slots, d)
+        q_in = self.bb_q_norm(x_padded)
+        if self.use_bottleneck:
+            q_in = self.bb_q_down(q_in)
+        q = q_in.reshape(bsz * num_chunks, chunk_size, self.d_swarm)
+        kv = self.bb_kv_norm(chunk_boards).reshape(bsz * num_chunks, num_slots, self.d_swarm)
+
         bb_out, _ = self.bb_cross(q, kv, kv, need_weights=False)
+        if self.use_bottleneck:
+            bb_out = self.bb_out_up(bb_out)
         bb_out = bb_out.reshape(bsz, num_chunks * chunk_size, d)[:, :seq_len, :]
 
-        x = x + torch.tanh(self.bb_gate) * self.drop(bb_out)
+        x = x + torch.tanh(self.bb_gate).view(1, 1, d) * self.drop(bb_out)
         x = x + self.drop(self.attn(self.attn_norm(x)))
         x = x + self.drop(self.ffn(self.ffn_norm(x)))
         return x

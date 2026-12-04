@@ -110,3 +110,43 @@ def test_swarmlm_param_parity_with_monogpt() -> None:
         num_heads=4,
     )
     assert rel_err < 0.01, f"Param mismatch: Swarm={count_parameters(swarm)} vs GPT={count_parameters(gpt)} ({rel_err:.4f})"
+
+
+def test_swarmlm_v41_bottleneck_multi_horizon_causality_and_grads() -> None:
+    """Verify v4.1 Bottleneck Swarm (d_swarm < d_model) + Multi-Horizon JEPA causality & full grads."""
+    torch.manual_seed(2)
+    cfg = SwarmLMConfig(
+        vocab_size=128,
+        d_model=64,
+        d_swarm=32,
+        num_heads=4,
+        d_ff=128,
+        stem_layers=2,
+        upper_layers=2,
+        chunk_size=4,
+        num_slots=4,
+        num_delib_steps=1,
+        macro_jepa_chunks=3,
+        dropout=0.0,
+        cf_prob=1.0,
+    )
+    model = SwarmLM(cfg)
+    model.eval()
+
+    x1 = torch.randint(0, 128, (2, 24))  # 6 micro-chunks of size 4
+    x2 = x1.clone()
+    x2[:, 12] = (x2[:, 12] + 19) % 128  # perturb chunk 3 start
+    with torch.no_grad():
+        l1 = model(x1).logits
+        l2 = model(x2).logits
+    assert (l1[:, :12, :] - l2[:, :12, :]).abs().max().item() < 1e-5
+
+    model.train()
+    y = torch.randint(0, 128, (2, 24))
+    out = model(x1)
+    loss, metrics = compute_swarmlm_loss(model, x1, y, out, forced_cf_agent_id=1)
+    assert torch.isfinite(loss) and metrics["jepa"] > 0.0
+    loss.backward()
+    for name, p in model.named_parameters():
+        assert p.grad is not None and torch.isfinite(p.grad).all()
+        assert p.grad.abs().sum().item() > 0.0, f"Zero grad on v4.1 {name}"

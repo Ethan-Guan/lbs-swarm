@@ -19,6 +19,7 @@ Rather than wrapping a single pretrained LLM in natural-language role-play promp
 | **Mini-ARC 6×6 Grid Induction** | From Scratch (1.24M–1.60M) | **29.24%** Exact Match | 15.40% | 16.52% (3.20M) | Nearly 2× exact match; **+10.6%** Critic LOO drop |
 | **Real Python Bug Localization** | From Scratch v3.0 (1.77M) | **51.20%** OOD Top-1 (`T=6`) | 49.55% | 45.87% (3.53M) | Spontaneously routes loop bugs → `Memory (82%) + Formalizer (84%)` |
 | **AI2 ARC-Easy / Challenge** | Mainstream LLM (`SmolLM2-135M` + 2.74M) | **67.09%** Easy / **36.52%** Chal (`T=8`) | 65.36% / 36.86% | 31.82% / 29.10% | Strictly monotonic `T=1→8` scaling; **+5.8%** `Formalizer` on Challenge |
+| **WikiText-2 Causal LM (`SwarmLM v4.1`)** | From Scratch (4.96M vs 5.00M RoPE+SwiGLU GPT) | **87.19 PPL** (`1.8475` BPB) | 91.15 PPL (`1.8659` BPB) | 96.27 PPL (`8.42M`) | **-3.96 Test PPL** vs matched GPT; `Memory+Formalizer+Critic` triad emerges |
 
 ---
 

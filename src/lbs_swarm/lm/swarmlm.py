@@ -35,12 +35,13 @@ from lbs_swarm.training.losses import compute_budget_entropy_loss, compute_ortho
 
 @dataclass
 class SwarmLMConfig:
-    """Configuration for Dual-Clock Native SwarmLM v4.0."""
+    """Configuration for Dual-Clock Native SwarmLM v4.0 / v4.1."""
 
     vocab_size: int = 4096
-    d_model: int = 256
+    d_model: int = 192
+    d_swarm: int = 0  # 0 => same as d_model (v4.0); >0 => Bottleneck Swarm subspace (v4.1, e.g. 128)
     num_heads: int = 4
-    d_ff: int = 512
+    d_ff: int = 384
     stem_layers: int = 2
     upper_layers: int = 2
     chunk_size: int = 32
@@ -49,11 +50,13 @@ class SwarmLMConfig:
     dropout: float = 0.08
     residual_scale: float = 0.35
     use_jepa: bool = True
+    macro_jepa_chunks: int = 1  # 1 => single-chunk JEPA (v4.0); >1 => Multi-Horizon JEPA (v4.1, e.g. 4)
     # Joint loss weights
     lambda_jepa: float = 0.15
     lambda_orth: float = 0.03
     lambda_budget: float = 0.01
     lambda_cf: float = 0.08
+    cf_margin: float = 0.005
     cf_prob: float = 0.25
 
 
@@ -75,6 +78,9 @@ class SwarmLM(nn.Module):
         super().__init__()
         self.config = config
         d = config.d_model
+        ds = config.d_swarm if config.d_swarm > 0 else d
+        self.d_swarm = ds
+        self.use_bottleneck = ds != d
 
         self.tok_emb = nn.Embedding(config.vocab_size, d)
         self.emb_drop = nn.Dropout(config.dropout)
@@ -87,43 +93,61 @@ class SwarmLM(nn.Module):
             ]
         )
 
+        # Optional v4.1 Bottleneck projection into compressed semantic Swarm subspace
+        if self.use_bottleneck:
+            self.swarm_down = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, ds, bias=False))
+        else:
+            self.swarm_down = None
+
         # Clock 2: Persistent Cross-Chunk Heterogeneous Latent-Blackboard Swarm (4 specialists)
-        self.init_board = nn.Parameter(torch.randn(1, config.num_slots, d) * 0.02)
+        self.init_board = nn.Parameter(torch.randn(1, config.num_slots, ds) * 0.02)
         self.agents = nn.ModuleList(
             [
-                ExplorerAgent(d_model=d, num_heads=config.num_heads, dropout=config.dropout, name="Explorer"),
-                FormalizerAgent(d_model=d, num_heads=config.num_heads, dropout=config.dropout, name="Formalizer"),
-                MemoryAgent(d_model=d, num_heads=config.num_heads, dropout=config.dropout, name="Memory"),
-                CriticAgent(d_model=d, num_heads=config.num_heads, dropout=config.dropout, name="Critic"),
+                ExplorerAgent(d_model=ds, num_heads=config.num_heads, dropout=config.dropout, name="Explorer"),
+                FormalizerAgent(d_model=ds, num_heads=config.num_heads, dropout=config.dropout, name="Formalizer"),
+                MemoryAgent(d_model=ds, num_heads=config.num_heads, dropout=config.dropout, name="Memory"),
+                CriticAgent(d_model=ds, num_heads=config.num_heads, dropout=config.dropout, name="Critic"),
             ]
         )
         self.num_agents = len(self.agents)
         self.agent_names = [a.name for a in self.agents]
 
         self.arbiter = WriteArbiter(
-            d_model=d,
+            d_model=ds,
             num_agents=self.num_agents,
             temperature=1.0,
             residual_scale=config.residual_scale,
             use_slot_gate=True,
         )
 
-        # Chunk-JEPA Lookahead Predictor: B^(c+1) -> predicted semantic mean of chunk c+1
+        # Chunk-JEPA Lookahead Predictor(s):
+        # Short-horizon: B^(c+1) -> predicted semantic mean of next chunk c+1
+        # Optional v4.1 Macro-horizon: B^(c+1) -> predicted mean of next M chunks (c+1 .. c+M)
         if config.use_jepa:
             self.jepa_predictor = nn.Sequential(
-                nn.LayerNorm(d),
-                nn.Linear(d, d),
+                nn.LayerNorm(ds),
+                nn.Linear(ds, ds),
                 nn.GELU(),
-                nn.Linear(d, d),
+                nn.Linear(ds, ds),
             )
+            if config.macro_jepa_chunks > 1:
+                self.jepa_macro_predictor: Optional[nn.Module] = nn.Sequential(
+                    nn.LayerNorm(ds),
+                    nn.Linear(ds, ds),
+                    nn.GELU(),
+                    nn.Linear(ds, ds),
+                )
+            else:
+                self.jepa_macro_predictor = None
         else:
             self.jepa_predictor = None
+            self.jepa_macro_predictor = None
 
         # Clock 1B: Blackboard-Conditioned Causal Upper Decoder
         self.upper = nn.ModuleList(
             [
                 BlackboardConditionedCausalBlock(
-                    d, config.num_heads, config.d_ff, dropout=config.dropout
+                    d, config.num_heads, config.d_ff, d_swarm=ds, dropout=config.dropout
                 )
                 for _ in range(config.upper_layers)
             ]
@@ -195,7 +219,8 @@ class SwarmLM(nn.Module):
         for blk in self.stem:
             h = blk(h)
 
-        # 2) Slow System-2 Persistent Cross-Chunk Swarm Deliberation
+        # 2) Slow System-2 Persistent Cross-Chunk Swarm Deliberation (in compressed d_swarm subspace)
+        h_swarm = self.swarm_down(h) if self.swarm_down is not None else h
         num_chunks = math.ceil(seq_len / c_size)
         board = self.init_board.expand(bsz, -1, -1).contiguous()
         boards_per_chunk: List[torch.Tensor] = [board]  # Chunk 0 sees B^(0) (ZERO future tokens!)
@@ -208,7 +233,7 @@ class SwarmLM(nn.Module):
         for c_idx in range(num_chunks):
             c_start = c_idx * c_size
             c_end = min(seq_len, (c_idx + 1) * c_size)
-            c_slice = h[:, c_start:c_end, :].contiguous()
+            c_slice = h_swarm[:, c_start:c_end, :].contiguous()
             chunk_summaries.append(c_slice.mean(dim=1))
 
             # Update persistent blackboard AFTER chunk c_idx for chunk c_idx + 1
@@ -220,19 +245,31 @@ class SwarmLM(nn.Module):
                 all_deltas.extend(d_list)
                 all_alphas.extend(a_list)
 
-        chunk_boards = torch.stack(boards_per_chunk, dim=1)  # (B, N_c, S, d)
+        chunk_boards = torch.stack(boards_per_chunk, dim=1)  # (B, N_c, S, ds)
 
-        # 3) Chunk-JEPA Multi-Token Lookahead Loss: B^(c+1) predicts stop_grad(mean(chunk c+1))
+        # 3) Multi-Horizon Chunk-JEPA Lookahead Loss:
+        #    - Short horizon: B^(c+1) predicts stop_grad(mean(chunk c+1))
+        #    - Macro horizon (v4.1): B^(c+1) also predicts stop_grad(mean(chunks c+1 .. c+M))
         jepa_loss = torch.zeros((), device=input_ids.device, dtype=h.dtype)
         if self.jepa_predictor is not None and num_chunks > 1:
-            pred_list = [
-                self.jepa_predictor(boards_per_chunk[c_idx].mean(dim=1))
-                for c_idx in range(1, num_chunks)
-            ]
-            preds = torch.stack(pred_list, dim=1)  # (B, N_c - 1, d)
-            targets_jepa = torch.stack(chunk_summaries[1:], dim=1).detach()  # (B, N_c - 1, d)
-            cos = F.cosine_similarity(preds, targets_jepa, dim=-1, eps=1e-6)
-            jepa_loss = (1.0 - cos).mean()
+            board_means = [boards_per_chunk[c_idx].mean(dim=1) for c_idx in range(1, num_chunks)]
+            pred_short = torch.stack([self.jepa_predictor(bm) for bm in board_means], dim=1)
+            tgt_short = torch.stack(chunk_summaries[1:], dim=1).detach()
+            short_loss = (1.0 - F.cosine_similarity(pred_short, tgt_short, dim=-1, eps=1e-6)).mean()
+            jepa_loss = short_loss
+
+            macro_m = self.config.macro_jepa_chunks
+            if self.jepa_macro_predictor is not None and num_chunks > macro_m:
+                macro_preds = []
+                macro_tgts = []
+                for idx_b, c_idx in enumerate(range(1, num_chunks - macro_m + 1)):
+                    macro_preds.append(self.jepa_macro_predictor(board_means[idx_b]))
+                    macro_win = torch.stack(chunk_summaries[c_idx : c_idx + macro_m], dim=0).mean(dim=0)
+                    macro_tgts.append(macro_win.detach())
+                mp = torch.stack(macro_preds, dim=1)
+                mt = torch.stack(macro_tgts, dim=1)
+                macro_loss = (1.0 - F.cosine_similarity(mp, mt, dim=-1, eps=1e-6)).mean()
+                jepa_loss = 0.6 * short_loss + 0.4 * macro_loss
 
         # 4) Fast System-1 Blackboard-Conditioned Causal Upper Decoder
         for blk in self.upper:
@@ -291,7 +328,7 @@ def compute_swarmlm_loss(
                 cf_out.logits.reshape(-1, cf_out.logits.shape[-1]), targets.reshape(-1)
             )
         u_j = cf_nll.detach() - nll
-        margin_pen = F.relu(0.01 - u_j)
+        margin_pen = F.relu(cfg.cf_margin - u_j)
         mean_alpha_j = torch.stack([a[:, j] for a in out.step_alphas], dim=0).mean()
         base_share = 1.0 / float(model.num_agents)
         target_alpha = torch.clamp(base_share + base_share * torch.tanh(4.0 * u_j.detach()), 0.08, 0.60)

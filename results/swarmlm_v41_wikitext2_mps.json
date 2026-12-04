@@ -1,0 +1,154 @@
+{
+  "config": {
+    "task": "wikitext2_lm_v41",
+    "vocab_size": 4096,
+    "seq_len": 256,
+    "chunk_size": 16,
+    "d_model": 192,
+    "d_swarm": 128,
+    "epochs": 5
+  },
+  "results": [
+    {
+      "model_name": "SwarmLM_v4.1_MultiJEPA",
+      "num_params": 4996930,
+      "train_seconds": 873.3,
+      "val_metrics": {
+        "nll": 4.5875,
+        "ppl": 98.25,
+        "bpb": 1.8716,
+        "early_ppl": 99.9,
+        "late_ppl": 96.62
+      },
+      "test_metrics": {
+        "nll": 4.5997,
+        "ppl": 99.46,
+        "bpb": 1.9019,
+        "early_ppl": 101.78,
+        "late_ppl": 97.19
+      },
+      "test_time_scaling": {
+        "1": {
+          "nll": 4.5997,
+          "ppl": 99.46,
+          "bpb": 1.9019,
+          "early_ppl": 101.78,
+          "late_ppl": 97.19
+        },
+        "2": {
+          "nll": 4.5997,
+          "ppl": 99.46,
+          "bpb": 1.902,
+          "early_ppl": 101.74,
+          "late_ppl": 97.22
+        },
+        "3": {
+          "nll": 4.6,
+          "ppl": 99.49,
+          "bpb": 1.9021,
+          "early_ppl": 101.77,
+          "late_ppl": 97.26
+        },
+        "4": {
+          "nll": 4.6003,
+          "ppl": 99.51,
+          "bpb": 1.9022,
+          "early_ppl": 101.79,
+          "late_ppl": 97.28
+        }
+      },
+      "loo_ppl_increase": {
+        "Explorer": 0.01,
+        "Formalizer": 0.85,
+        "Memory": 0.43,
+        "Critic": 0.0
+      },
+      "mean_bid_weights": {
+        "Explorer": 0.1817,
+        "Formalizer": 0.4621,
+        "Memory": 0.3514,
+        "Critic": 0.0047
+      }
+    },
+    {
+      "model_name": "SwarmLM_v4.1_SingleJEPA",
+      "num_params": 4963650,
+      "train_seconds": 886.8,
+      "val_metrics": {
+        "nll": 4.4532,
+        "ppl": 85.9,
+        "bpb": 1.8168,
+        "early_ppl": 87.4,
+        "late_ppl": 84.42
+      },
+      "test_metrics": {
+        "nll": 4.4681,
+        "ppl": 87.19,
+        "bpb": 1.8475,
+        "early_ppl": 89.21,
+        "late_ppl": 85.23
+      },
+      "test_time_scaling": {
+        "1": {
+          "nll": 4.4681,
+          "ppl": 87.19,
+          "bpb": 1.8475,
+          "early_ppl": 89.21,
+          "late_ppl": 85.23
+        },
+        "2": {
+          "nll": 4.4695,
+          "ppl": 87.31,
+          "bpb": 1.8481,
+          "early_ppl": 89.24,
+          "late_ppl": 85.42
+        },
+        "3": {
+          "nll": 4.4714,
+          "ppl": 87.48,
+          "bpb": 1.8489,
+          "early_ppl": 89.33,
+          "late_ppl": 85.66
+        },
+        "4": {
+          "nll": 4.4729,
+          "ppl": 87.61,
+          "bpb": 1.8495,
+          "early_ppl": 89.43,
+          "late_ppl": 85.83
+        }
+      },
+      "loo_ppl_increase": {
+        "Explorer": 0.0,
+        "Formalizer": 0.85,
+        "Memory": 0.3,
+        "Critic": 0.17
+      },
+      "mean_bid_weights": {
+        "Explorer": 0.0008,
+        "Formalizer": 0.3818,
+        "Memory": 0.419,
+        "Critic": 0.1984
+      }
+    },
+    {
+      "model_name": "MonoGPT_SameParam_v41",
+      "num_params": 4997792,
+      "train_seconds": 593.2,
+      "val_metrics": {
+        "nll": 4.4907,
+        "ppl": 89.18,
+        "bpb": 1.8321,
+        "early_ppl": 90.78,
+        "late_ppl": 87.62
+      },
+      "test_metrics": {
+        "nll": 4.5125,
+        "ppl": 91.15,
+        "bpb": 1.8659,
+        "early_ppl": 93.34,
+        "late_ppl": 89.01
+      }
+    }
+  ]
+}
