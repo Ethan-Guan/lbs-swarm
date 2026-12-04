@@ -1,0 +1,185 @@
+{
+  "config": {
+    "task": "dual_timescale_beyond_window_memory_v60",
+    "window_size": 32,
+    "chance_accuracy": 0.0625,
+    "train_distractor_windows": [
+      1,
+      2
+    ],
+    "test_distractor_windows": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "steps": 600
+  },
+  "results": [
+    {
+      "model_name": "SwarmLM_v6.0_MultiTimescale",
+      "num_params": 1554760,
+      "train_seconds": 88.5,
+      "horizon_metrics": {
+        "D=1_(96tok)": {
+          "episodic_acc": 1.0,
+          "local_acc": 1.0,
+          "both_acc": 1.0
+        },
+        "D=2_(128tok)": {
+          "episodic_acc": 1.0,
+          "local_acc": 1.0,
+          "both_acc": 1.0
+        },
+        "D=4_(192tok)": {
+          "episodic_acc": 1.0,
+          "local_acc": 0.4245,
+          "both_acc": 0.4245
+        },
+        "D=8_(320tok)": {
+          "episodic_acc": 1.0,
+          "local_acc": 0.2656,
+          "both_acc": 0.2656
+        },
+        "D=16_(576tok)": {
+          "episodic_acc": 0.9844,
+          "local_acc": 0.138,
+          "both_acc": 0.1354
+        }
+      },
+      "double_dissociation_D4": {
+        "full_board": {
+          "episodic_acc": 1.0,
+          "local_acc": 0.4245,
+          "both_acc": 0.4245
+        },
+        "ablate_fast_slots_0_2": {
+          "episodic_acc": 0.0482,
+          "local_acc": 0.4206,
+          "both_acc": 0.0273
+        },
+        "ablate_slow_slots_3_5": {
+          "episodic_acc": 1.0,
+          "local_acc": 0.0625,
+          "both_acc": 0.0625
+        },
+        "fast_ablation_drops": {
+          "episodic_drop": 0.9518,
+          "local_drop": 0.0039
+        },
+        "slow_ablation_drops": {
+          "episodic_drop": 0.0,
+          "local_drop": 0.362
+        }
+      },
+      "learned_slot_timescales": {
+        "slot_write_bias": [
+          0.7281,
+          0.0737,
+          -0.53,
+          -1.1726,
+          -1.8319,
+          -2.458
+        ],
+        "slot_base_write_rate": [
+          0.6744,
+          0.5184,
+          0.3705,
+          0.2364,
+          0.138,
+          0.0789
+        ]
+      }
+    },
+    {
+      "model_name": "SwarmLM_v6.0_UniformSlots",
+      "num_params": 1554754,
+      "train_seconds": 86.2,
+      "horizon_metrics": {
+        "D=1_(96tok)": {
+          "episodic_acc": 0.1094,
+          "local_acc": 0.1315,
+          "both_acc": 0.0104
+        },
+        "D=2_(128tok)": {
+          "episodic_acc": 0.1445,
+          "local_acc": 0.1406,
+          "both_acc": 0.0182
+        },
+        "D=4_(192tok)": {
+          "episodic_acc": 0.0742,
+          "local_acc": 0.1276,
+          "both_acc": 0.0065
+        },
+        "D=8_(320tok)": {
+          "episodic_acc": 0.0781,
+          "local_acc": 0.1081,
+          "both_acc": 0.0104
+        },
+        "D=16_(576tok)": {
+          "episodic_acc": 0.0638,
+          "local_acc": 0.1042,
+          "both_acc": 0.0091
+        }
+      },
+      "double_dissociation_D4": {
+        "full_board": {
+          "episodic_acc": 0.0742,
+          "local_acc": 0.1276,
+          "both_acc": 0.0065
+        },
+        "ablate_fast_slots_0_2": {
+          "episodic_acc": 0.0469,
+          "local_acc": 0.1237,
+          "both_acc": 0.0052
+        },
+        "ablate_slow_slots_3_5": {
+          "episodic_acc": 0.0482,
+          "local_acc": 0.0977,
+          "both_acc": 0.0039
+        },
+        "fast_ablation_drops": {
+          "episodic_drop": 0.0273,
+          "local_drop": 0.0039
+        },
+        "slow_ablation_drops": {
+          "episodic_drop": 0.026,
+          "local_drop": 0.0299
+        }
+      }
+    },
+    {
+      "model_name": "MonoGPT_W32_SameParam",
+      "num_params": 1554240,
+      "train_seconds": 21.1,
+      "horizon_metrics": {
+        "D=1_(96tok)": {
+          "episodic_acc": 0.0625,
+          "local_acc": 0.0638,
+          "both_acc": 0.0065
+        },
+        "D=2_(128tok)": {
+          "episodic_acc": 0.0586,
+          "local_acc": 0.056,
+          "both_acc": 0.0026
+        },
+        "D=4_(192tok)": {
+          "episodic_acc": 0.0742,
+          "local_acc": 0.0573,
+          "both_acc": 0.0052
+        },
+        "D=8_(320tok)": {
+          "episodic_acc": 0.056,
+          "local_acc": 0.0846,
+          "both_acc": 0.0052
+        },
+        "D=16_(576tok)": {
+          "episodic_acc": 0.0547,
+          "local_acc": 0.0625,
+          "both_acc": 0.0026
+        }
+      }
+    }
+  ]
+}

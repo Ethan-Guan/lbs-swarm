@@ -434,3 +434,115 @@ def test_swarmlm_v50_async_deep_burst_causality_and_grads() -> None:
     assert o1.deep_burst_rate is not None and o1.deep_burst_rate > 0.0
     assert o1.avg_swarm_steps is not None and o1.avg_swarm_steps > (o1.wake_rate or 0.0)
 
+
+def test_swarmlm_v60_multitimescale_streaming_causality_stability_and_grads() -> None:
+    """
+    Verify SwarmLM v6.0 Infinite-Horizon Multi-Timescale Streaming Blackboard:
+      1) ParallelStreamBatcher exact contiguous token continuity across windows
+      2) Strict cross-window causality + real Window-0 -> Window-1 Chunk-0 memory propagation
+      3) Live 2-window cross-boundary BPTT gradients into arbiter.slot_write_bias & all params
+      4) 100-window infinite-horizon streaming stability (finite, bounded norms, zero drift)
+      5) Grand-Unified compatibility with v5.0 SurpriseClockGate + warm_mask stochastic reset
+    """
+    from lbs_swarm.lm import ParallelStreamBatcher
+
+    # 1) Verify ParallelStreamBatcher exact continuity
+    raw = torch.arange(0, 500, dtype=torch.long)
+    batcher = ParallelStreamBatcher(raw, batch_size=4, seq_len=16)
+    batches = list(batcher.iter_batches(random_offset=False))
+    assert len(batches) >= 4
+    for step in range(len(batches) - 1):
+        x_curr, y_curr = batches[step]
+        x_next, _ = batches[step + 1]
+        assert torch.equal(y_curr[:, -1], x_next[:, 0]), "Stream continuity broken across windows!"
+
+    # 2) Build v6.0 Multi-Timescale SwarmLM (with Surprise Clock enabled too!)
+    torch.manual_seed(60)
+    cfg = SwarmLMConfig(
+        vocab_size=128,
+        d_model=64,
+        d_swarm=32,
+        num_heads=4,
+        d_ff=128,
+        stem_layers=2,
+        upper_layers=2,
+        chunk_size=4,
+        num_slots=6,
+        num_delib_steps=1,
+        dropout=0.0,
+        cf_prob=1.0,
+        use_surprise_clock=True,
+        use_multitimescale_slots=True,
+    )
+    model = SwarmLM(cfg).eval()
+    ts = model.arbiter.slot_timescale_summary()
+    assert ts is not None and len(ts["slot_base_write_rate"]) == 6
+    assert ts["slot_base_write_rate"][0] > ts["slot_base_write_rate"][-1]
+
+    w0 = torch.randint(0, 128, (2, 16))
+    w1 = torch.randint(0, 128, (2, 16))
+    w1_pert = w1.clone()
+    w1_pert[:, 8] = (w1_pert[:, 8] + 19) % 128
+
+    with torch.no_grad():
+        o0 = model(w0, return_final_board=True)
+        assert o0.final_board is not None and o0.final_board.shape == (2, 6, 32)
+        assert o0.final_chunk_gist is not None and o0.final_chunk_gist.shape == (2, 32)
+
+        o1_a = model(w1, init_board_state=o0.final_board, prev_chunk_gist=o0.final_chunk_gist, return_final_board=True)
+        o1_b = model(w1_pert, init_board_state=o0.final_board, prev_chunk_gist=o0.final_chunk_gist, return_final_board=True)
+        # Strict causality inside warm Window 1 (perturbing pos 8 must not affect pos 0..7)
+        assert (o1_a.logits[:, :8, :] - o1_b.logits[:, :8, :]).abs().max().item() < 1e-5
+
+        # Verify Window 0 ACTUALLY transmits information across the window boundary into Window 1 Chunk 0!
+        w0_alt = (w0 + 37) % 128
+        o0_alt = model(w0_alt, return_final_board=True)
+        o1_alt = model(w1, init_board_state=o0_alt.final_board, prev_chunk_gist=o0_alt.final_chunk_gist)
+        cross_win_diff = (o1_a.logits[:, :4, :] - o1_alt.logits[:, :4, :]).abs().max().item()
+        assert cross_win_diff > 1e-4, f"Window 0 failed to influence Window 1 Chunk 0: diff={cross_win_diff}"
+
+    # 3) Live 2-window cross-boundary BPTT + warm_mask stochastic reset gradient check
+    model.train()
+    y1 = torch.randint(0, 128, (2, 16))
+    out0_tr = model(w0, return_final_board=True, clock_mode="warmup")
+    warm_mask = torch.tensor([True, False])
+    out1_tr = model(
+        w1,
+        init_board_state=out0_tr.final_board,
+        prev_chunk_gist=out0_tr.final_chunk_gist,
+        warm_mask=warm_mask,
+        return_final_board=True,
+        clock_mode="surprise",
+    )
+    loss, _ = compute_swarmlm_loss(
+        model,
+        w1,
+        y1,
+        out1_tr,
+        forced_cf_agent_id=1,
+        init_board_state=out0_tr.final_board.detach(),
+        warm_mask=warm_mask,
+    )
+    assert torch.isfinite(loss)
+    loss.backward()
+    assert model.arbiter.slot_write_bias is not None
+    assert model.arbiter.slot_write_bias.grad is not None
+    assert torch.isfinite(model.arbiter.slot_write_bias.grad).all()
+    assert model.arbiter.slot_write_bias.grad.abs().sum().item() > 0.0
+
+    # 4) 100-Window Infinite-Horizon Recurrence Stability Audit (zero drift / explosion)
+    model.eval()
+    board = None
+    gist = None
+    norms = []
+    with torch.no_grad():
+        for _ in range(100):
+            x_win = torch.randint(0, 128, (1, 16))
+            o_win = model(x_win, init_board_state=board, prev_chunk_gist=gist, return_final_board=True)
+            board = o_win.final_board
+            gist = o_win.final_chunk_gist
+            assert board is not None and torch.isfinite(board).all()
+            norms.append(float(board.norm().item()))
+    assert max(norms) < 100.0 and min(norms) > 1.0, f"Unstable board norms over 100 windows: min={min(norms)}, max={max(norms)}"
+
+

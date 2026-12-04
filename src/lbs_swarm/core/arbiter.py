@@ -34,12 +34,15 @@ class WriteArbiter(nn.Module):
         temperature: float = 1.0,
         residual_scale: float = 0.5,
         use_slot_gate: bool = True,
+        num_slots: Optional[int] = None,
+        use_multitimescale_slots: bool = False,
     ) -> None:
         super().__init__()
         self.d_model = d_model
         self.num_agents = num_agents
         self.temperature = temperature
         self.use_slot_gate = use_slot_gate
+        self.use_multitimescale_slots = use_multitimescale_slots
 
         # Learnable residual gain initialized around residual_scale for smooth dynamics.
         self.residual_gain = nn.Parameter(torch.tensor(float(residual_scale)))
@@ -60,7 +63,29 @@ class WriteArbiter(nn.Module):
             )
             # v2.2 neutral init (0.0 -> sigmoid = 0.5) encourages gradual incremental multi-step refinement.
             nn.init.constant_(self.slot_gate[-1].bias, 0.0)
+        # v6.0 Multi-Timescale Asymmetric Slot Inertia:
+        # Log-spaced learnable write-gate bias ladder from Fast Working (+0.8) to Slow Episodic (-2.4).
+        if use_multitimescale_slots:
+            if not use_slot_gate:
+                raise ValueError("use_multitimescale_slots=True requires use_slot_gate=True.")
+            if num_slots is None or num_slots < 2:
+                raise ValueError("use_multitimescale_slots=True requires num_slots >= 2.")
+            ladder = torch.linspace(0.8, -2.4, steps=num_slots).view(1, num_slots, 1)
+            self.slot_write_bias: Optional[nn.Parameter] = nn.Parameter(ladder)
+        else:
+            self.slot_write_bias = None
         self.board_norm = nn.LayerNorm(d_model)
+
+    def slot_timescale_summary(self) -> Optional[dict]:
+        """Return learned per-slot write bias and effective base write rate sigmoid(bias)."""
+        if self.slot_write_bias is None:
+            return None
+        b = self.slot_write_bias.detach().view(-1).cpu()
+        rates = torch.sigmoid(b)
+        return {
+            "slot_write_bias": [round(float(x), 4) for x in b.tolist()],
+            "slot_base_write_rate": [round(float(x), 4) for x in rates.tolist()],
+        }
 
     def forward(
         self,
@@ -122,13 +147,22 @@ class WriteArbiter(nn.Module):
 
         # Weighted aggregation over agents: (B, K, 1, 1) * (B, K, S, d) -> (B, S, d).
         weighted_delta = (bid_weights.unsqueeze(-1).unsqueeze(-1) * deltas).sum(dim=1)
-        if self.use_slot_gate:
+        if self.use_multitimescale_slots and self.use_slot_gate:
+            # v6.0 Selective Convex Memory Update (exact identity lock when z->0, full normalized write when z->1):
+            # Guarantees mathematically bounded norms over infinite horizon (L -> inf) and prevents
+            # fixed residual_gain from choking one-shot writes into slow episodic slots!
+            gate_logits = self.slot_gate(torch.cat([blackboard, weighted_delta], dim=-1))
+            assert self.slot_write_bias is not None
+            z_gate = torch.sigmoid(gate_logits + self.slot_write_bias)
+            cand_board = self.board_norm(blackboard + (0.65 + self.residual_gain) * weighted_delta)
+            next_blackboard = (1.0 - z_gate) * blackboard + z_gate * cand_board
+        elif self.use_slot_gate:
             z_gate = torch.sigmoid(self.slot_gate(torch.cat([blackboard, weighted_delta], dim=-1)))
             effective_delta = z_gate * weighted_delta
+            next_blackboard = self.board_norm(blackboard + self.residual_gain * effective_delta)
         else:
             effective_delta = weighted_delta
-
-        next_blackboard = self.board_norm(blackboard + self.residual_gain * effective_delta)
+            next_blackboard = self.board_norm(blackboard + self.residual_gain * effective_delta)
 
         # Relative Frobenius state change for adaptive compute early exit.
         diff_norm = (next_blackboard - blackboard).reshape(bsz, -1).norm(dim=-1)

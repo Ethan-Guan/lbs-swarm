@@ -68,11 +68,13 @@ class SwarmLMConfig:
     surprise_threshold: float = 0.50
     deep_burst_threshold: float = 0.50
     always_wake_first_chunk: bool = True
+    # v6.0 Infinite-Horizon Multi-Timescale Streaming Blackboard
+    use_multitimescale_slots: bool = False
 
 
 @dataclass
 class SwarmLMOutput:
-    """Forward output of SwarmLM v4.0–v5.0."""
+    """Forward output of SwarmLM v4.0–v6.0."""
 
     logits: torch.Tensor  # (B, L, V)
     jepa_loss: torch.Tensor  # scalar
@@ -84,6 +86,8 @@ class SwarmLMOutput:
     deep_burst_rate: Optional[float] = None
     avg_swarm_steps: Optional[float] = None
     chunk_clock_trace: Optional[List[ChunkClockTrace]] = None
+    final_board: Optional[torch.Tensor] = None  # (B, S, ds) post-window persistent state for streaming
+    final_chunk_gist: Optional[torch.Tensor] = None  # (B, ds) last chunk gist for cross-window drift
 
 
 class SwarmLM(nn.Module):
@@ -143,6 +147,8 @@ class SwarmLM(nn.Module):
             temperature=1.0,
             residual_scale=config.residual_scale,
             use_slot_gate=True,
+            num_slots=config.num_slots,
+            use_multitimescale_slots=config.use_multitimescale_slots,
         )
 
         # Chunk-JEPA Lookahead Predictor(s):
@@ -273,12 +279,18 @@ class SwarmLM(nn.Module):
         random_wake_prob: Optional[float] = None,
         return_clock_trace: bool = False,
         use_soft_gate: bool = False,
+        init_board_state: Optional[torch.Tensor] = None,
+        prev_chunk_gist: Optional[torch.Tensor] = None,
+        warm_mask: Optional[torch.Tensor] = None,
+        return_final_board: bool = False,
     ) -> SwarmLMOutput:
         """
         Strictly causal forward pass:
           Chunk c tokens ONLY attend to past tokens (<= t) AND blackboard B^(c) computed from chunks < c.
           When config.use_surprise_clock=True (v5.0), System-2 fires asynchronously based on causal
           JEPA predictive surprise & topic drift, with physical Gather-Scatter sparse execution at eval.
+          When init_board_state / return_final_board are used (v6.0), the O(1) persistent blackboard
+          streams seamlessly across arbitrarily many consecutive windows without KV-cache growth.
         """
         bsz, seq_len = input_ids.shape
         c_size = self.config.chunk_size
@@ -292,8 +304,16 @@ class SwarmLM(nn.Module):
         # 2) Slow System-2 Persistent Cross-Chunk Swarm Deliberation (in compressed d_swarm subspace)
         h_swarm = self.swarm_down(h) if self.swarm_down is not None else h
         num_chunks = math.ceil(seq_len / c_size)
-        board = self.init_board.expand(bsz, -1, -1).contiguous()
-        boards_per_chunk: List[torch.Tensor] = [board]  # Chunk 0 sees B^(0) (ZERO future tokens!)
+        cold_board = self.init_board.expand(bsz, -1, -1).contiguous()
+        if init_board_state is not None:
+            if warm_mask is not None:
+                wm = warm_mask.to(device=cold_board.device, dtype=cold_board.dtype).view(bsz, 1, 1)
+                board = wm * init_board_state + (1.0 - wm) * cold_board
+            else:
+                board = init_board_state
+        else:
+            board = cold_board
+        boards_per_chunk: List[torch.Tensor] = [board]  # Chunk 0 sees B^(0) (or carried prev_board)
 
         all_deltas: List[torch.Tensor] = []
         all_alphas: List[torch.Tensor] = []
@@ -321,27 +341,44 @@ class SwarmLM(nn.Module):
             g_curr = c_slice.mean(dim=1)
             chunk_summaries.append(g_curr)
 
-            # Update persistent blackboard AFTER chunk c_idx for chunk c_idx + 1
-            if c_idx < num_chunks - 1:
+            # Update persistent blackboard AFTER chunk c_idx:
+            # - For c_idx < num_chunks - 1: feeds chunk c_idx + 1 inside this window
+            # - For c_idx == num_chunks - 1 with return_final_board=True: produces final_board for next window!
+            need_update = (c_idx < num_chunks - 1) or return_final_board
+            if need_update:
                 if self.surprise_clock is None:
                     board, d_list, a_list = self._deliberate_chunk(
                         board, c_slice, num_steps=steps, mask_agent_id=mask_agent_id
                     )
-                    boards_per_chunk.append(board)
+                    if c_idx < num_chunks - 1:
+                        boards_per_chunk.append(board)
                     all_deltas.extend(d_list)
                     all_alphas.extend(a_list)
                 else:
                     assert self.jepa_predictor is not None
-                    g_prev = chunk_summaries[-2] if c_idx > 0 else None
+                    if c_idx > 0:
+                        g_prev = chunk_summaries[-2]
+                    elif prev_chunk_gist is not None:
+                        g_prev = prev_chunk_gist
+                    else:
+                        g_prev = None
                     g_pred = self.jepa_predictor(board.mean(dim=1))
-                    is_first = c_idx == 0
+                    is_cold_first = (c_idx == 0) and (init_board_state is None)
 
                     p_wake, z_jepa, s_jepa, s_drift = self.surprise_clock.compute_wake_prob(
                         g_curr=g_curr,
                         g_pred=g_pred,
                         g_prev=g_prev,
-                        is_first_chunk=is_first,
+                        is_first_chunk=is_cold_first,
                     )
+                    if (
+                        c_idx == 0
+                        and init_board_state is not None
+                        and warm_mask is not None
+                        and self.config.always_wake_first_chunk
+                    ):
+                        wm_bool = warm_mask.to(device=p_wake.device, dtype=torch.bool)
+                        p_wake = torch.where(wm_bool, p_wake, torch.ones_like(p_wake))
 
                     # Determine binary wake decision according to clock_mode
                     if clock_mode in ("always_on", "warmup"):
@@ -349,13 +386,13 @@ class SwarmLM(nn.Module):
                     elif clock_mode == "always_off":
                         wake_mask = torch.zeros_like(p_wake)
                     elif clock_mode == "random":
-                        if is_first and self.config.always_wake_first_chunk and w_thr < 1.0:
+                        if is_cold_first and self.config.always_wake_first_chunk and w_thr < 1.0:
                             wake_mask = torch.ones_like(p_wake)
                         else:
                             rp = random_wake_prob if random_wake_prob is not None else self.config.target_wake_rate
                             wake_mask = (torch.rand_like(p_wake) < rp).to(p_wake.dtype)
                     elif clock_mode == "inverted":
-                        if is_first and self.config.always_wake_first_chunk and w_thr < 1.0:
+                        if is_cold_first and self.config.always_wake_first_chunk and w_thr < 1.0:
                             wake_mask = torch.ones_like(p_wake)
                         else:
                             wake_mask = ((1.0 - p_wake) > w_thr).to(p_wake.dtype)
@@ -416,7 +453,7 @@ class SwarmLM(nn.Module):
                         else:
                             board = board_after_1
 
-                        if clock_mode != "warmup" and not (is_first and self.config.always_wake_first_chunk):
+                        if clock_mode != "warmup" and not (is_cold_first and self.config.always_wake_first_chunk):
                             soft_step_expectations.append(p_wake + p_deep_val)
                     elif bsz == 1:
                         # Zero-sync B=1 streaming fast path: avoids .nonzero() / index_select / index_copy_
@@ -505,7 +542,8 @@ class SwarmLM(nn.Module):
                             else:
                                 board = board_after_1
 
-                    boards_per_chunk.append(board)
+                    if c_idx < num_chunks - 1:
+                        boards_per_chunk.append(board)
                     hard_wake_records.append(wake_mask.detach())
                     hard_deep_records.append(deep_mask.detach())
 
@@ -522,9 +560,12 @@ class SwarmLM(nn.Module):
                         )
 
         chunk_boards = torch.stack(boards_per_chunk, dim=1)  # (B, N_c, S, ds)
+        final_board_out = board if return_final_board else None
+        final_gist_out = chunk_summaries[-1].detach() if (return_final_board and chunk_summaries) else None
 
         # 3) Multi-Horizon Chunk-JEPA Lookahead Loss:
         #    - Short horizon: B^(c+1) predicts stop_grad(mean(chunk c+1))
+        #    - Cross-window (v6.0): warm carried B^(0) also predicts chunk 0!
         #    - Macro horizon (v4.1): B^(c+1) also predicts stop_grad(mean(chunks c+1 .. c+M))
         jepa_loss = torch.zeros((), device=input_ids.device, dtype=h.dtype)
         if self.jepa_predictor is not None and num_chunks > 1:
@@ -532,6 +573,21 @@ class SwarmLM(nn.Module):
             pred_short = torch.stack([self.jepa_predictor(bm) for bm in board_means], dim=1)
             tgt_short = torch.stack(chunk_summaries[1:], dim=1).detach()
             short_loss = (1.0 - F.cosine_similarity(pred_short, tgt_short, dim=-1, eps=1e-6)).mean()
+
+            # v6.0 Cross-Window Chunk-0 JEPA supervision on warm streams
+            if init_board_state is not None:
+                pred_c0 = self.jepa_predictor(boards_per_chunk[0].mean(dim=1))
+                tgt_c0 = chunk_summaries[0].detach()
+                c0_err = 1.0 - F.cosine_similarity(pred_c0, tgt_c0, dim=-1, eps=1e-6)
+                if warm_mask is not None:
+                    wm_f = warm_mask.to(device=c0_err.device, dtype=c0_err.dtype)
+                    denom = wm_f.sum().clamp_min(1.0)
+                    c0_loss = (c0_err * wm_f).sum() / denom
+                    if float(wm_f.sum().item()) > 0.0:
+                        short_loss = ((num_chunks - 1) * short_loss + c0_loss) / float(num_chunks)
+                else:
+                    short_loss = ((num_chunks - 1) * short_loss + c0_err.mean()) / float(num_chunks)
+
             jepa_loss = short_loss
 
             macro_m = self.config.macro_jepa_chunks
@@ -586,6 +642,8 @@ class SwarmLM(nn.Module):
             deep_burst_rate=deep_burst_rate,
             avg_swarm_steps=avg_swarm_steps,
             chunk_clock_trace=clock_traces if return_clock_trace else None,
+            final_board=final_board_out,
+            final_chunk_gist=final_gist_out,
         )
 
 
@@ -595,6 +653,8 @@ def compute_swarmlm_loss(
     targets: torch.Tensor,
     out: SwarmLMOutput,
     forced_cf_agent_id: Optional[int] = None,
+    init_board_state: Optional[torch.Tensor] = None,
+    warm_mask: Optional[torch.Tensor] = None,
 ) -> Tuple[torch.Tensor, Dict[str, float]]:
     """Compute NLL + Chunk-JEPA + Orthogonality + Budget + Wake Homeostasis + Zero-Centered Counterfactual LOO."""
     cfg = model.config
@@ -626,7 +686,12 @@ def compute_swarmlm_loss(
     if run_cf:
         j = forced_cf_agent_id if forced_cf_agent_id is not None else random.randrange(model.num_agents)
         with torch.no_grad():
-            cf_out = model(input_ids, mask_agent_id=j)
+            cf_out = model(
+                input_ids,
+                mask_agent_id=j,
+                init_board_state=init_board_state,
+                warm_mask=warm_mask,
+            )
             cf_nll = F.cross_entropy(
                 cf_out.logits.reshape(-1, cf_out.logits.shape[-1]), targets.reshape(-1)
             )
