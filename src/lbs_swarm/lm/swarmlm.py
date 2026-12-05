@@ -458,7 +458,7 @@ class SwarmLM(nn.Module):
                                     b_c_in, c_c_in, num_steps=1, mask_agent_id=mask_agent_id
                                 )
                                 b_step2 = board_after_1.clone()
-                                b_step2.index_copy_(0, cand_idx, b_c_out)
+                                b_step2.index_copy_(0, cand_idx, b_c_out.to(b_step2.dtype))
                             else:
                                 b_step2 = board_after_1
 
@@ -520,7 +520,7 @@ class SwarmLM(nn.Module):
                                 )
                                 board_before_sub = b_in
                                 board_after_1 = board.clone()
-                                board_after_1.index_copy_(0, wake_idx, b_sub1)
+                                board_after_1.index_copy_(0, wake_idx, b_sub1.to(board_after_1.dtype))
 
                             all_deltas.extend(d1_list)
                             all_alphas.extend(a1_list)
@@ -531,7 +531,11 @@ class SwarmLM(nn.Module):
                                     z_sub, board_before_sub, b_sub1
                                 )
                                 p_deep_val = torch.zeros_like(p_wake)
-                                p_deep_val.index_copy_(0, wake_idx, p_wake.index_select(0, wake_idx) * p_deep_cond_sub)
+                                p_deep_val.index_copy_(
+                                    0,
+                                    wake_idx,
+                                    (p_wake.index_select(0, wake_idx) * p_deep_cond_sub).to(p_deep_val.dtype),
+                                )
 
                                 if clock_mode == "inverted":
                                     d_sub_mask = ((1.0 - p_deep_cond_sub) > d_thr).to(p_wake.dtype)
@@ -551,7 +555,7 @@ class SwarmLM(nn.Module):
                                         b_d_in, c_d_in, num_steps=1, mask_agent_id=mask_agent_id
                                     )
                                     board = board_after_1.clone()
-                                    board.index_copy_(0, deep_global_idx, b_sub2)
+                                    board.index_copy_(0, deep_global_idx, b_sub2.to(board.dtype))
                                     deep_mask.index_fill_(0, deep_global_idx, 1.0)
                                     all_alphas.extend(a2_list)
                                 else:

@@ -158,15 +158,15 @@ class WriteArbiter(nn.Module):
             gate_logits = self.slot_gate(torch.cat([blackboard, weighted_delta], dim=-1))
             assert self.slot_write_bias is not None
             z_gate = torch.sigmoid(gate_logits.float() + self.slot_write_bias.float()).to(orig_dtype)
-            cand_board = self.board_norm(blackboard + (0.65 + self.residual_gain) * weighted_delta)
-            next_blackboard = (1.0 - z_gate) * blackboard + z_gate * cand_board
+            cand_board = self.board_norm(blackboard + (0.65 + self.residual_gain) * weighted_delta).to(orig_dtype)
+            next_blackboard = ((1.0 - z_gate) * blackboard + z_gate * cand_board).to(orig_dtype)
         elif self.use_slot_gate:
             z_gate = torch.sigmoid(self.slot_gate(torch.cat([blackboard, weighted_delta], dim=-1)).float()).to(orig_dtype)
             effective_delta = z_gate * weighted_delta
-            next_blackboard = self.board_norm(blackboard + self.residual_gain * effective_delta)
+            next_blackboard = self.board_norm(blackboard + self.residual_gain * effective_delta).to(orig_dtype)
         else:
             effective_delta = weighted_delta
-            next_blackboard = self.board_norm(blackboard + self.residual_gain * effective_delta)
+            next_blackboard = self.board_norm(blackboard + self.residual_gain * effective_delta).to(orig_dtype)
 
         # Relative Frobenius state change for adaptive compute early exit.
         diff_norm = (next_blackboard.float() - blackboard.float()).reshape(bsz, -1).norm(dim=-1)

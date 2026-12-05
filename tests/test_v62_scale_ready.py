@@ -77,6 +77,14 @@ def test_v62_bf16_autocast_and_grad_checkpointing_ddp_safe_grads() -> None:
     for name, p in mono.named_parameters():
         assert p.grad is not None and torch.isfinite(p.grad).all(), f"Bad MonoGPT bf16 grad on {name}"
 
+    # Also test partial-batch sparse Gather-Scatter (eval + no_grad) under bf16 autocast!
+    swarm.eval()
+    x_eval = torch.randint(0, 1024, (8, 64))
+    with torch.no_grad(), torch.amp.autocast("cpu", dtype=torch.bfloat16):
+        out_sp = swarm(x_eval, clock_mode="random", random_wake_prob=0.5, return_final_board=True)
+    assert torch.isfinite(out_sp.logits).all()
+    assert out_sp.final_board is not None and torch.isfinite(out_sp.final_board).all()
+
 
 def test_v62_strict_retirement_pruning_and_optimizer_preservation() -> None:
     """Never prune active Explorer; prune only after 2 consecutive <5% evals while preserving AdamW states."""
