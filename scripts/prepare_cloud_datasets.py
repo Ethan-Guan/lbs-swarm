@@ -18,10 +18,16 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
+import math
+import os
+import shutil
+import subprocess
 import time
+import urllib.request
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -89,20 +95,154 @@ def prepare_wikitext103(out_dir: Path) -> Dict[str, object]:
     return meta
 
 
+def _fast_download_file(url: str, dst: Path, num_conns: int = 16) -> None:
+    """
+    Download a large file using aria2c (if available) or a built-in multi-connection HTTP Range
+    downloader (16 threads) so mainland China mirrors (hf-mirror.com) run at full line speed!
+    """
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.exists() and dst.stat().st_size > 1_000_000:
+        print(f"[download] reusing existing {dst.name} ({dst.stat().st_size / 1e9:.2f} GB)", flush=True)
+        return
+
+    tmp = dst.with_suffix(dst.suffix + ".part")
+    if shutil.which("aria2c"):
+        print(f"[download] aria2c ({num_conns}x) -> {dst.name}", flush=True)
+        cmd = [
+            "aria2c",
+            "-x",
+            str(num_conns),
+            "-s",
+            str(num_conns),
+            "-k",
+            "8M",
+            "-c",
+            "--file-allocation=none",
+            "--summary-interval=10",
+            "-d",
+            str(dst.parent),
+            "-o",
+            tmp.name,
+            url,
+        ]
+        subprocess.run(cmd, check=True)
+        os.replace(tmp, dst)
+        return
+
+    # Probe with GET Range: bytes=0-0 (avoids S3/CDN presigned-URL method mismatch on HEAD!)
+    probe_req = urllib.request.Request(
+        url,
+        headers={"Range": "bytes=0-0", "User-Agent": "Mozilla/5.0"},
+    )
+    total_size = 0
+    final_url = url
+    supports_range = False
+    with urllib.request.urlopen(probe_req, timeout=30) as resp:
+        final_url = resp.geturl()
+        cr = resp.headers.get("Content-Range", "")
+        if "/" in cr:
+            try:
+                total_size = int(cr.split("/")[-1])
+                supports_range = total_size > 0
+            except ValueError:
+                total_size = 0
+        if total_size <= 0:
+            total_size = int(resp.headers.get("Content-Length", "0"))
+
+    if not supports_range or total_size <= 0:
+        print(f"[download] single-stream -> {dst.name}", flush=True)
+        urllib.request.urlretrieve(final_url, tmp)
+        os.replace(tmp, dst)
+        return
+
+    chunk_size = 16 * 1024 * 1024  # 16 MB per range task
+    ranges = [(s, min(s + chunk_size - 1, total_size - 1)) for s in range(0, total_size, chunk_size)]
+    with open(tmp, "wb") as f:
+        f.truncate(total_size)
+
+    t0 = time.time()
+    done_bytes = 0
+    print(f"[download] {num_conns}x parallel HTTP Range -> {dst.name} ({total_size / 1e9:.2f} GB)", flush=True)
+
+    def fetch_range(start_end: tuple) -> int:
+        s, e = start_end
+        for attempt in range(5):
+            try:
+                r = urllib.request.Request(
+                    final_url,
+                    headers={"Range": f"bytes={s}-{e}", "User-Agent": "Mozilla/5.0"},
+                )
+                with urllib.request.urlopen(r, timeout=60) as resp:
+                    data = resp.read()
+                if len(data) != (e - s + 1):
+                    raise IOError(f"Short read {len(data)} != {e - s + 1}")
+                with open(tmp, "r+b") as f_out:
+                    f_out.seek(s)
+                    f_out.write(data)
+                return len(data)
+            except Exception:
+                if attempt == 4:
+                    raise
+                time.sleep(1.5 * (attempt + 1))
+        return 0
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=num_conns) as ex:
+        for i, n_bytes in enumerate(ex.map(fetch_range, ranges), 1):
+            done_bytes += n_bytes
+            if i % 8 == 0 or done_bytes == total_size:
+                dt = max(time.time() - t0, 1e-3)
+                mb_s = done_bytes / 1e6 / dt
+                pct = 100.0 * done_bytes / total_size
+                print(
+                    f"  [{dst.name}] {done_bytes / 1e9:.2f}/{total_size / 1e9:.2f} GB ({pct:.1f}%) @ {mb_s:.1f} MB/s",
+                    flush=True,
+                )
+
+    os.replace(tmp, dst)
+
+
 def prepare_fineweb_edu(
     out_dir: Path,
     subset: str = "sample-10BT",
     max_tokens: int = 2_500_000_000,
     val_tokens: int = 2_000_000,
+    parquet_dir: Optional[Path] = None,
+    num_conns: int = 16,
+    keep_parquets: bool = False,
 ) -> Dict[str, object]:
-    from datasets import load_dataset
+    """
+    Fast parallel parquet downloader + multi-core Rust tokenizer for FineWeb-Edu.
+    Replaces slow single-threaded `datasets(streaming=True)` HTTP range fetching:
+    downloads only the exact parquet shards needed (4 shards = ~8.6 GB for 2.5B tokens)
+    using 16 parallel connections, then tokenizes locally with pyarrow + Rust BPE.
+    """
+    import pyarrow.parquet as pq
 
+    os.environ["TOKENIZERS_PARALLELISM"] = "true"
     out_dir.mkdir(parents=True, exist_ok=True)
     tok = _load_gpt2_tokenizer()
     eos_id = int(tok.eos_token_id)
 
     t0 = time.time()
-    stream = load_dataset("HuggingFaceFW/fineweb-edu", name=subset, split="train", streaming=True)
+    hf_endpoint = os.environ.get("HF_ENDPOINT", "https://huggingface.co").rstrip("/")
+    subset_path = "sample/10BT" if subset == "sample-10BT" else subset.replace("-", "/")
+
+    # Each sample-10BT shard holds ~700M tokens; pick minimal shard count + 1 safety margin
+    est_shards = min(14, max(1, math.ceil((max_tokens + val_tokens) / 650_000_000)))
+    pq_dir = parquet_dir if parquet_dir is not None else (out_dir / "_parquets")
+    pq_dir.mkdir(parents=True, exist_ok=True)
+
+    if parquet_dir is not None and list(pq_dir.glob("*.parquet")):
+        shard_paths = sorted(pq_dir.glob("*.parquet"))
+        print(f"[fineweb_edu] using {len(shard_paths)} local parquet shards in {pq_dir}", flush=True)
+    else:
+        shard_paths = []
+        for idx in range(est_shards):
+            fname = f"{idx:03d}_00000.parquet"
+            dst = pq_dir / fname
+            url = f"{hf_endpoint}/datasets/HuggingFaceFW/fineweb-edu/resolve/main/{subset_path}/{fname}"
+            _fast_download_file(url, dst, num_conns=num_conns)
+            shard_paths.append(dst)
 
     val_path = out_dir / "val.bin"
     train_path = out_dir / "train.bin"
@@ -114,56 +254,55 @@ def prepare_fineweb_edu(
     flush_thresh = 4_000_000
 
     with open(val_path, "wb") as f_val, open(train_path, "wb") as f_train:
-        batch_texts: List[str] = []
-        for ex in stream:
-            txt = ex.get("text", "")
-            if not txt:
-                continue
-            batch_texts.append(txt)
-            docs_seen += 1
-            if len(batch_texts) < 256:
-                continue
+        for sp in shard_paths:
+            if train_written >= max_tokens:
+                break
+            print(f"[fineweb_edu] tokenizing {sp.name}...", flush=True)
+            pf = pq.ParquetFile(sp)
+            for rb in pf.iter_batches(batch_size=1024, columns=["text"]):
+                texts = [t for t in rb.column(0).to_pylist() if t]
+                if not texts:
+                    continue
+                docs_seen += len(texts)
+                enc = tok(texts, add_special_tokens=False)["input_ids"]
+                for ids in enc:
+                    buf.extend(ids)
+                    buf.append(eos_id)
 
-            enc = tok(batch_texts, add_special_tokens=False)["input_ids"]
-            batch_texts.clear()
-            for ids in enc:
-                buf.extend(ids)
-                buf.append(eos_id)
+                if len(buf) >= flush_thresh:
+                    arr = np.asarray(buf, dtype=np.uint16)
+                    buf.clear()
+                    if val_written < val_tokens:
+                        need_val = min(val_tokens - val_written, int(arr.size))
+                        f_val.write(arr[:need_val].tobytes())
+                        val_written += need_val
+                        rem = arr[need_val:]
+                    else:
+                        rem = arr
 
-            if len(buf) >= flush_thresh:
-                arr = np.asarray(buf, dtype=np.uint16)
-                buf.clear()
-                if val_written < val_tokens:
-                    need_val = min(val_tokens - val_written, int(arr.size))
-                    f_val.write(arr[:need_val].tobytes())
-                    val_written += need_val
-                    rem = arr[need_val:]
-                else:
-                    rem = arr
+                    if rem.size > 0 and train_written < max_tokens:
+                        take = min(max_tokens - train_written, int(rem.size))
+                        f_train.write(rem[:take].tobytes())
+                        train_written += take
 
-                if rem.size > 0 and train_written < max_tokens:
-                    take = min(max_tokens - train_written, int(rem.size))
-                    f_train.write(rem[:take].tobytes())
-                    train_written += take
+                    elapsed = max(time.time() - t0, 1e-3)
+                    rate = (train_written + val_written) / elapsed
+                    eta_min = max(0.0, (max_tokens - train_written) / max(rate, 1.0) / 60.0)
+                    print(
+                        f"[fineweb_edu] docs={docs_seen:,} | val={val_written:,} | "
+                        f"train={train_written:,}/{max_tokens:,} ({100.0 * train_written / max_tokens:.1f}%) | "
+                        f"{rate / 1e6:.2f}M tok/s | ETA {eta_min:.1f} min",
+                        flush=True,
+                    )
+                    if train_written >= max_tokens:
+                        break
 
-                elapsed = max(time.time() - t0, 1e-3)
-                rate = (train_written + val_written) / elapsed
-                eta_min = max(0.0, (max_tokens - train_written) / max(rate, 1.0) / 60.0)
-                print(
-                    f"[fineweb_edu] docs={docs_seen:,} | val={val_written:,} | "
-                    f"train={train_written:,}/{max_tokens:,} ({100.0 * train_written / max_tokens:.1f}%) | "
-                    f"{rate / 1e6:.2f}M tok/s | ETA {eta_min:.1f} min",
-                    flush=True,
-                )
-                if train_written >= max_tokens:
-                    break
+            if not keep_parquets and parquet_dir is None:
+                try:
+                    sp.unlink()
+                except OSError:
+                    pass
 
-        # Final flush if stream ended before hitting max_tokens
-        if batch_texts and train_written < max_tokens:
-            enc = tok(batch_texts, add_special_tokens=False)["input_ids"]
-            for ids in enc:
-                buf.extend(ids)
-                buf.append(eos_id)
         if buf and train_written < max_tokens:
             arr = np.asarray(buf, dtype=np.uint16)
             if val_written < val_tokens:
@@ -187,7 +326,7 @@ def prepare_fineweb_edu(
         "elapsed_sec": round(time.time() - t0, 2),
     }
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    print(f"[fineweb_edu] DONE! train={train_written:,} tokens, val={val_written:,} tokens.")
+    print(f"[fineweb_edu] DONE! train={train_written:,} tokens, val={val_written:,} tokens.", flush=True)
     return meta
 
 
@@ -323,6 +462,9 @@ def main() -> None:
     p.add_argument("--subset", default="sample-10BT", help="FineWeb-Edu subset (default: sample-10BT)")
     p.add_argument("--max-tokens", type=int, default=2_500_000_000, help="Max train tokens for fineweb_edu")
     p.add_argument("--val-tokens", type=int, default=2_000_000, help="Held-out val tokens for fineweb_edu")
+    p.add_argument("--parquet-dir", type=Path, default=None, help="Optional pre-downloaded parquet dir for fineweb_edu")
+    p.add_argument("--num-conns", type=int, default=16, help="Concurrent HTTP connections for fast parquet download")
+    p.add_argument("--keep-parquets", action="store_true", help="Keep downloaded parquet files after tokenizing")
     p.add_argument("--max-books", type=int, default=50, help="Max books for pg19")
     p.add_argument("--split", default="test", help="Split for pg19 (test or validation)")
     p.add_argument("--seed", type=int, default=42)
@@ -331,7 +473,15 @@ def main() -> None:
     if args.dataset == "wikitext103":
         prepare_wikitext103(args.out_dir)
     elif args.dataset == "fineweb_edu":
-        prepare_fineweb_edu(args.out_dir, subset=args.subset, max_tokens=args.max_tokens, val_tokens=args.val_tokens)
+        prepare_fineweb_edu(
+            args.out_dir,
+            subset=args.subset,
+            max_tokens=args.max_tokens,
+            val_tokens=args.val_tokens,
+            parquet_dir=args.parquet_dir,
+            num_conns=args.num_conns,
+            keep_parquets=args.keep_parquets,
+        )
     elif args.dataset == "pg19":
         prepare_pg19(args.out_dir, split=args.split, max_books=args.max_books)
     elif args.dataset == "synthetic":
