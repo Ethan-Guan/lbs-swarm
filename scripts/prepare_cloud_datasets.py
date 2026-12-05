@@ -166,10 +166,11 @@ def _fast_download_file(url: str, dst: Path, num_conns: int = 16) -> None:
 
     def fetch_range(start_end: tuple) -> int:
         s, e = start_end
+        cur_url = final_url
         for attempt in range(5):
             try:
                 r = urllib.request.Request(
-                    final_url,
+                    cur_url,
                     headers={"Range": f"bytes={s}-{e}", "User-Agent": "Mozilla/5.0"},
                 )
                 with urllib.request.urlopen(r, timeout=60) as resp:
@@ -181,6 +182,8 @@ def _fast_download_file(url: str, dst: Path, num_conns: int = 16) -> None:
                     f_out.write(data)
                 return len(data)
             except Exception:
+                # Re-resolve original URL on retry in case signed CDN auth_key expired
+                cur_url = url
                 if attempt == 4:
                     raise
                 time.sleep(1.5 * (attempt + 1))
@@ -201,6 +204,24 @@ def _fast_download_file(url: str, dst: Path, num_conns: int = 16) -> None:
     os.replace(tmp, dst)
 
 
+def _fineweb_shard_urls(subset_path: str, fname: str, source: str) -> List[str]:
+    """Return ordered mirror URLs for a FineWeb-Edu parquet shard (ModelScope CN CDN first by default)."""
+    ms_url = f"https://modelscope.cn/datasets/HuggingFaceFW/fineweb-edu/resolve/master/{subset_path}/{fname}"
+    hfm_url = f"https://hf-mirror.com/datasets/HuggingFaceFW/fineweb-edu/resolve/main/{subset_path}/{fname}"
+    hf_url = f"https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu/resolve/main/{subset_path}/{fname}"
+    if source == "modelscope":
+        return [ms_url, hfm_url, hf_url]
+    if source == "hf_mirror":
+        return [hfm_url, ms_url, hf_url]
+    if source == "hf":
+        return [hf_url, hfm_url, ms_url]
+    # Auto: prefer ModelScope when domestic HF_ENDPOINT is set
+    hf_ep = os.environ.get("HF_ENDPOINT", "")
+    if "hf-mirror" in hf_ep:
+        return [ms_url, hfm_url, hf_url]
+    return [hf_url, ms_url, hfm_url]
+
+
 def prepare_fineweb_edu(
     out_dir: Path,
     subset: str = "sample-10BT",
@@ -209,12 +230,13 @@ def prepare_fineweb_edu(
     parquet_dir: Optional[Path] = None,
     num_conns: int = 16,
     keep_parquets: bool = False,
+    source: str = "modelscope",
 ) -> Dict[str, object]:
     """
     Fast parallel parquet downloader + multi-core Rust tokenizer for FineWeb-Edu.
-    Replaces slow single-threaded `datasets(streaming=True)` HTTP range fetching:
-    downloads only the exact parquet shards needed (4 shards = ~8.6 GB for 2.5B tokens)
-    using 16 parallel connections, then tokenizes locally with pyarrow + Rust BPE.
+    Downloads only the exact parquet shards needed (4 shards = ~8.6 GB for 2.5B tokens)
+    using 16 parallel connections from ModelScope China CDN (with hf-mirror/HF fallback),
+    then tokenizes locally with pyarrow + Rust BPE.
     """
     import pyarrow.parquet as pq
 
@@ -224,7 +246,6 @@ def prepare_fineweb_edu(
     eos_id = int(tok.eos_token_id)
 
     t0 = time.time()
-    hf_endpoint = os.environ.get("HF_ENDPOINT", "https://huggingface.co").rstrip("/")
     subset_path = "sample/10BT" if subset == "sample-10BT" else subset.replace("-", "/")
 
     # Each sample-10BT shard holds ~700M tokens; pick minimal shard count + 1 safety margin
@@ -240,8 +261,18 @@ def prepare_fineweb_edu(
         for idx in range(est_shards):
             fname = f"{idx:03d}_00000.parquet"
             dst = pq_dir / fname
-            url = f"{hf_endpoint}/datasets/HuggingFaceFW/fineweb-edu/resolve/main/{subset_path}/{fname}"
-            _fast_download_file(url, dst, num_conns=num_conns)
+            last_err: Optional[Exception] = None
+            for cand_url in _fineweb_shard_urls(subset_path, fname, source=source):
+                try:
+                    print(f"[fineweb_edu] source={cand_url.split('/')[2]} -> {fname}", flush=True)
+                    _fast_download_file(cand_url, dst, num_conns=num_conns)
+                    last_err = None
+                    break
+                except Exception as exc:
+                    print(f"[fineweb_edu] mirror failed ({exc}), trying next mirror...", flush=True)
+                    last_err = exc
+            if last_err is not None:
+                raise last_err
             shard_paths.append(dst)
 
     val_path = out_dir / "val.bin"
@@ -463,6 +494,7 @@ def main() -> None:
     p.add_argument("--max-tokens", type=int, default=2_500_000_000, help="Max train tokens for fineweb_edu")
     p.add_argument("--val-tokens", type=int, default=2_000_000, help="Held-out val tokens for fineweb_edu")
     p.add_argument("--parquet-dir", type=Path, default=None, help="Optional pre-downloaded parquet dir for fineweb_edu")
+    p.add_argument("--source", choices=["modelscope", "hf_mirror", "hf", "auto"], default="modelscope", help="Download mirror for fineweb_edu (default: modelscope Alibaba CN CDN)")
     p.add_argument("--num-conns", type=int, default=16, help="Concurrent HTTP connections for fast parquet download")
     p.add_argument("--keep-parquets", action="store_true", help="Keep downloaded parquet files after tokenizing")
     p.add_argument("--max-books", type=int, default=50, help="Max books for pg19")
@@ -481,6 +513,7 @@ def main() -> None:
             parquet_dir=args.parquet_dir,
             num_conns=args.num_conns,
             keep_parquets=args.keep_parquets,
+            source=args.source,
         )
     elif args.dataset == "pg19":
         prepare_pg19(args.out_dir, split=args.split, max_books=args.max_books)

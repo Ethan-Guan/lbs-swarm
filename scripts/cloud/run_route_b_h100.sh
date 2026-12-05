@@ -39,6 +39,7 @@ echo "[Route B] Step 1/3: Preparing FineWeb-Edu (${MAX_TOKENS} tokens) + PG-19 e
 if [[ ! -f "${DATA_DIR}/train.bin" ]]; then
   python3 scripts/prepare_cloud_datasets.py \
     --dataset fineweb_edu \
+    --source "${FINEWEB_SOURCE:-modelscope}" \
     --max-tokens "${MAX_TOKENS}" \
     --out-dir "${DATA_DIR}"
 fi
