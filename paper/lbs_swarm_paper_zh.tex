@@ -1,0 +1,172 @@
+% 请在 Overleaf 中将编译器切换为 XeLaTeX 编译本中文终稿
+\documentclass[10.5pt,UTF8]{ctexart}
+
+\usepackage[margin=0.88in]{geometry}
+\usepackage{amsmath,amssymb,amsfonts,amsthm}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage[numbers,sort&compress]{natbib}
+
+\newtheorem{proposition}{命题}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black
+}
+
+\setlist[itemize]{leftmargin=1.5em,itemsep=2pt,topsep=3pt}
+\setlist[enumerate]{leftmargin=1.6em,itemsep=2pt,topsep=3pt}
+
+\title{\textbf{LBS-Swarm 与 SwarmLM：基于可微潜黑板的原生多智能体神经推理、惊奇度驱动异步时钟与无限视界流式记忆}}
+
+\author{
+  Ethan-Guan \quad \& \quad LBS-Swarm 开源研究项目 \\
+  \texttt{代码、基准与可视化观测台：\url{https://github.com/Ethan-Guan/lbs-swarm}}
+}
+\date{2026 年 12 月}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+当前主流多智能体 AI 系统大多是在单体大语言模型（LLM）之上的后验提示词编排管线，存在自然语言通信有损瓶颈、同质克隆错误强相关、计算预算按 token 刚性均分以及有限注意力窗口跨段遗忘等结构性天花板。本文从第一性原理探索\textbf{原生多智能体神经范式}，提出面向结构化推理的 \textbf{LBS-Swarm (v2.2--v3.0)} 与面向原生自回归语言建模的 \textbf{SwarmLM (v4.0--v6.1)}：由架构异构的微智能体（\texttt{Explorer}、双线性关系 \texttt{Formalizer}、轴向二维 \texttt{Spatialist}、门控循环 \texttt{Memory} 与双阶段同行审查 \texttt{Peer-Aware Critic}）在共享可微潜黑板上进行多步协商，并由槽位门控写入拍卖与\textbf{零点居中反事实留一（LOO）信用对齐}机制端到端联合训练。
+为将原生集群推广至从零训练的自然语言建模，我们进一步提出四项协同底层创新：
+(i)~\textbf{双时钟分块瓶颈架构 + 清晰单块 Chunk-JEPA 前瞻预测}；
+(ii)~\textbf{发育期脚手架剪枝 + 零开销黑板 Logit Lens 探针}，在发育收敛后物理剪除退役的 \texttt{Explorer}（零样本退化仅 $\Delta \approx 0.00\text{--}0.11$ PPL）；
+(iii)~严格因果的\textbf{自由能惊奇度异步慢时钟}（仅约 390 参数），在平滑语段自动休眠（0 FLOPs）、在章节跳变与新实体处瞬时唤醒，叠加剪枝在 Apple M6 MPS 上兑现 \textbf{+56.0\%} 真实单流加速；
+(iv)~\textbf{无限视界多时间尺度流式潜黑板}（仅 +6 参数的对数梯度槽位惯性 + 范数严格有界的\textbf{选择性凸记忆更新}），以 1.9--3.0\,KB 的 $O(1)$ 恒定状态跨无限长语流持续传递上下文而无需扩张 KV-Cache。
+在消费级 Apple M6 MPS 上横跨\textbf{六大可验证基准}与严格参数对齐（$0.00\%$--$0.06\%$ 误差）的单体 Transformer 对比：
+(1)~多跳符号逻辑 OOD 达 \textbf{84.30\%}（$1.60\text{M}$，胜 $1\times$ 的 82.47\% 与 $2\times$ 的 82.80\%）；
+(2)~Mini-ARC $6\times 6$ 网格精确匹配 \textbf{29.24\%}（$1.24\text{M}$，近 $2\times$ 于 $1\times/2\times$ 单体）；
+(3)~真实可执行 Python Bug 定位在 OOD 长代码上超越 $2\times$ 单体 \textbf{+5.33\% Top-1 / +7.92\% Top-2}；
+(4)~Official \textbf{AI2 ARC}（\texttt{SmolLM2-135M} 底座）ARC-Easy Test 达 \textbf{67.09\%}（超零样本 +7.62\%）且 Challenge 呈严格单调 $T{=}1{\to}8$ 扩展；
+(5)~双时间尺度超窗回忆（3 种子，$W{=}32$）：最高达 \textbf{100.0\%} ID 与 \textbf{18$\times$ 注意力窗口外 96.7\%--98.4\%} 零样本外推，并涌现精确正交\textbf{双重分离}（$-95.18\%/-0.39\%$ vs.\ $0.00\%/-36.20\%$），对称槽位（5.7\%）与 \texttt{MonoGPT}（6.1\%）全部坍塌至随机基线；
+(6)~Official \textbf{WikiText-2} 从零语言建模：\texttt{SwarmLM v4.1} 胜同参 7 层 \texttt{MonoGPT} \textbf{$-$3.96 PPL}（87.19 vs.\ 91.15）；3 种子 $\times$ 8 epoch \texttt{SwarmLM v6.1}（剪枝后仅 $4.73\text{M}$，比 9 层 \texttt{MonoGPT} $4.83\text{M}$ \emph{还少 10 万参数}）在跨窗口边界 Chunk-0 上\textbf{全 3/3 种子完胜}（\textbf{81.26 $\pm$ 1.64} vs.\ 84.80 $\pm$ 0.20，\textbf{$-$3.54 PPL}；Seed 42 全维度横扫 \textbf{64.74} vs.\ 65.55；大一统 Stage B 在 43.5\% 唤醒率下达 \textbf{62.12 PPL}），且在连续 \textbf{1,444 个窗口（37 万 token）}零重置流式运行中范数漂移小于 \textbf{0.07\%}。
+\end{abstract}
+
+\section{引言与核心架构演进}
+单体 Transformer~\cite{vaswani2017attention} 在语言与推理任务上取得了巨大成功，但单一均匀计算流存在四重结构性瓶颈：固定层深限制了 OOD 多跳推演；后验多智能体提示词链被迫将高维隐状态压缩为缓慢有损的自然语言；逐 token 均分算力在平淡语段造成大量浪费；有限注意力窗口 $W$ 在流式切窗处遭遇剧烈冷启动遗忘，而拉长窗口则导致 KV-Cache $O(L)$ 与注意力 $O(L^2)$ 膨胀。
+
+受 Minsky《心智社会》~\cite{minsky1986society}、全局工作空间理论~\cite{baars1988cognitive,goyal2021coordination} 与自由能预测加工原理~\cite{friston2010free} 启发，我们构建了从 \textbf{LBS-Swarm (v2.2--v3.0)} 到 \textbf{SwarmLM (v4.0--v6.1)} 的完整原生多智能体神经架构（图~\ref{fig:zh_arch}），其核心贡献涵盖：
+\begin{enumerate}
+  \item \textbf{异构潜黑板集群与零点居中反事实 LOO 信用（v2.2--v3.0）}：五类异构微智能体（含轴向二维 \texttt{Spatialist}~\cite{ho2019axial}、GRU \texttt{Memory}~\cite{cho2014gru} 与同行审查 \texttt{Critic}）经由直通估计（STE）~\cite{bengio2013estimating} Top-$k$ 动态路由~\cite{fedus2022switch} 组队，以 $1/K$ 居中、带下界保护的反事实 LOO 信用彻底消除早期死代理塌缩。
+  \item \textbf{双时钟 SwarmLM、Chunk-JEPA、发育期脚手架剪枝与 Logit Lens（v4.0--v4.3）}：快时钟 RoPE~\cite{su2024roformer}+SwiGLU~\cite{shazeer2020glu} 负责表层语法，慢时钟瓶颈集群经由单块 $+16$ Chunk-JEPA~\cite{assran2023ijepa} 前瞻学习多 token 规划；揭示\emph{脚手架专才效应}并提出发育后物理剪枝~\cite{frankle2019lottery} 与零额外参数黑板 Logit Lens 语义探针~\cite{nostalgebraist2020logitlens}。
+  \item \textbf{自由能惊奇度驱动异步慢时钟（v5.0--v5.1）}：仅以约 390 参数复用 Chunk-JEPA 预测误差与主题漂移信号，通过 EMA 自校准 Z-Score 实现平滑语段休眠、关键语义跳变异步唤醒，互补于 token 级早退工作~\cite{graves2016adaptive,schuster2022calm}，并与 v4.3 剪枝叠加在 Apple M6 MPS 上实测获得 \textbf{+56.0\%} $B{=}1$ 流式加速。
+  \item \textbf{无限视界多时间尺度流式潜黑板（v6.0--v6.1）}：融合门控记忆原理~\cite{hochreiter1997lstm,dai2019transformerxl,rae2020compressive,bulatov2022rmt,gu2023mamba}，仅增加 \textbf{6 个可学习参数}实现非对称快/慢槽位时间尺度破缺与范数严格有界的\textbf{选择性凸记忆更新}，以 1.9\,KB $O(1)$ 状态突破注意力窗口墙。
+\end{enumerate}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig1_architecture.pdf}
+  \caption{\textbf{大一统 SwarmLM v6.1 系统架构图。}快时钟（System-1，4+4 层 RoPE+SwiGLU）处理窗口 $W{=}256$ 内的局部语法；慢时钟（System-2）在压缩瓶颈空间（$d_s{=}80, C{=}16$）中由严格因果的惊奇度门控（约 390 参数）按需唤醒剪枝后的异构三联体，通过含 +6 参数多时间尺度惯性的选择性凸写入仲裁器更新 1.9\,KB $O(1)$ 持久化潜黑板，跨窗口无缝流式传递而零 KV-Cache 增长。}
+  \label{fig:zh_arch}
+\end{figure}
+
+\section{四大结构化推理与主流 LLM 基准实证（v2.2--v3.0）}
+在 Apple M6 MPS（PyTorch 2.8.0，AdamW~\cite{loshchilov2019adamw} + 余弦退火）上与严格参数对齐（$0.00\%$--$0.06\%$）的 $1\times/2\times$ 单体 Transformer 对比，核心结果汇总于表~\ref{tab:zh_four}：多跳逻辑 OOD 达 \textbf{84.30\%}；Mini-ARC 精确匹配达 \textbf{29.24\%}（近 2 倍于单体）且零点居中 LOO 驱使 \texttt{Critic} 分化度达 \textbf{+10.60\%}；真实 \texttt{exec()} 可执行 Python Bug 定位在 OOD 长代码上超越 $2\times$ 单体 \textbf{+5.33\% Top-1}，且自发将循环越界路由给 \texttt{Memory (82\%) + Formalizer (84\%)}；接入冻结的 \texttt{SmolLM2-135M}~\cite{allal2025smollm2} 在官方 \textbf{AI2 ARC}~\cite{clark2018think} 上取得 \textbf{67.09\%} ARC-Easy Test 最高分并在 Challenge 上呈现严格单调 $T{=}1{\to}8$ 测试期扩展（与后验多智能体微调路线~\cite{latentmas2025,mae2025,s3swarm2026,cory2026,drmas2026} 形成原生架构级互补）。
+
+\begin{table}[t]
+\centering
+\caption{\textbf{四大结构化推理与主流 LLM 基准汇总}（Apple M6 MPS，参数误差 $0.00\%$--$0.06\%$）。}
+\label{tab:zh_four}
+\small
+\begin{tabular}{llcccc}
+\toprule
+\textbf{基准任务} & \textbf{模型} & \textbf{参数量} & \textbf{主要 ID 指标} & \textbf{OOD / Test 指标} & \textbf{关键涌现现象} \\
+\midrule
+1. 多跳符号逻辑 & \textbf{LBS-Swarm v2.2} vs.\ $1\times/2\times$ 单体 & 1.60M vs.\ 3.20M & 82.20\% vs.\ 84.08\% & \textbf{84.30\%} vs.\ 82.47\%/82.80\% & 零死代理，OOD 胜 $2\times$ 单体 \\
+2. Mini-ARC $6\times 6$ & \textbf{Swarm M3/M4/M5} vs.\ $1\times/2\times$ 单体 & \textbf{1.24M} vs.\ 3.20M & \textbf{29.24\%} vs.\ 15.4\%/16.5\% EM & \textbf{72.41\%} Cell ($\le 1.6$M) & Critic LOO 达 \textbf{+10.60\%} \\
+3. Python Bug 定位 & \textbf{V3\_DynamicSwarm} vs.\ $1\times/2\times$ 单体 & 1.77M vs.\ 3.53M & 82.95\% (T2 90.56\%) & \textbf{51.20\%} vs.\ 49.55\%/45.87\% & 循环 Bug $\to$ Mem+Form \\
+4. AI2 ARC (\texttt{SmolLM2}) & \textbf{V3 + LBS-Swarm} vs.\ 0-Shot / Mono & +2.74M & --- & \textbf{67.09\%} E / 36.52\% C & $T{=}1{\to}8$ 单调上升 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{原生语言建模、脚手架剪枝与惊奇度异步慢时钟（v4.0--v5.1）}
+在官方 \textbf{WikiText-2}~\cite{merity2016pointer}（BPE-4096）上，我们发现\textbf{Chunk-JEPA 视界定律}（去掉 JEPA 退化 $+12.93$ PPL，过长模糊退化至 $99.46$ PPL，清晰单块 $+16$ JEPA 的 \texttt{SwarmLM v4.1} 达 \textbf{87.19 PPL / 1.8475 BPB}，净胜同参 7 层 \texttt{MonoGPT} \textbf{$-$3.96 PPL}）与\textbf{脚手架专才效应}（初始化移除 \texttt{Explorer} 退化 $+9.47$ PPL，而 v4.3 发育后物理剪枝释放 249K 参数零样本仅 $\Delta{=}+0.11$ PPL 且提速 $+5.2\%$）。零开销 \texttt{BlackboardLogitLens} 探针揭示了清晰的词汇分工：\texttt{Critic} 主导连接词、\texttt{Formalizer} 主导结构标点、\texttt{Memory} 锚定句界与命名实体（范数比稳定在 $1.41$--$1.59$）。
+
+进一步引入仅约 390 参数的 \texttt{SurpriseClockGate}（v5.0/v5.1）后，三组独立模型在严格匹配唤醒率下 \textbf{3/3 满足因果偏序}（$\text{Always-On} \approx \text{Surprise} < \text{Random} < \text{Inverted} \ll \text{Always-Off}$）。如图~\ref{fig:zh_surprise} 所示，在杜甫传记测试段中系统二在连续平滑论述块自动休眠，在章节标题 \texttt{"= = = Early years = = ="} 处瞬间触发 \textbf{94.3\%} 高置信度中断；叠加 v4.3 零样本剪枝（$\Delta{=}+0.00$ PPL）与 $B{=}1$ 零同步快路径，在 Apple M6 MPS 上兑现高达 \textbf{+56.0\%} 的实测流式吞吐加速（$6{,}010 \to 9{,}376$ tok/s）。
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig3_surprise_clock.pdf}
+  \caption{\textbf{预测加工式异步唤醒与真实硬件加速（SwarmLM v5.1, Apple M6 MPS）。}(a) 杜甫传记测试段中，系统二在平滑论述（Chunks 6--10）保持休眠，并在章节标题与新实体引入处精准唤醒；(b) $B{=}1$ 零同步跳过叠加 v4.3 零样本剪枝实现最高 \textbf{+56.0\%} 真实吞吐提升。}
+  \label{fig:zh_surprise}
+\end{figure}
+
+\section{无限视界多时间尺度流式黑板与 3 种子主会级实证（v6.0--v6.1）}
+\subsection{选择性凸记忆更新与无限视界有界性}
+在 \texttt{WriteArbiter} 中，我们将固定残差增益替换为结合 +6 参数对数惯性阶梯 $b_{\text{slot}} \in [+0.80, -2.40]$ 的\textbf{选择性凸记忆更新}：
+\begin{equation}
+  z^{(t)} = \sigma\!\big(W_z[B^{(t-1)}; \bar{\Delta}^{(t)}] + b_{\text{slot}}\big), \qquad
+  B^{(t)} = (1 - z^{(t)}) \odot B^{(t-1)} + z^{(t)} \odot \text{LN}\!\big(B^{(t-1)} + (0.65 + g_{\text{res}})\bar{\Delta}^{(t)}\big).
+\end{equation}
+\begin{proposition}[无限视界范数有界性]
+若初始黑板满足 $\|B^{(0)}_s\|_2 \le M$ 且 $\text{LN}$ 输出范数以 $C_{\text{LN}} = \Gamma\sqrt{d_s} + \beta$ 为上界，则由逐坐标凸组合与三角不等式保证：对任意 $t \to \infty$ 均有 $\|B^{(t)}_s\|_2 \le \max(M, C_{\text{LN}})$，永不爆炸。
+\end{proposition}
+
+\subsection{基准六：双时间尺度超窗记忆与精确正交双重分离}
+如图~\ref{fig:zh_beyond} 所示，在严格限制窗口 $W{=}32$（$1.55\text{M}$ 同参，仅在 $D{\in}\{1,2\}$ 训练）下，仅多 6 个参数的 \texttt{MultiTimescale} 零样本外推至 \textbf{18$\times$ 窗口外（576 tokens）}仍保持 \textbf{96.7\%--98.4\%} 情景召回率（3 种子均值 $70.7\% \to 59.1\%$），而对称 \texttt{UniformSlots}（5.7\%）与 \texttt{MonoGPT\_W32}（6.1\%）在全部 3 个种子上均坍塌至随机基线。$D{=}4$ 槽位消融证实了精确正交\textbf{双重分离}：置零槽位 0--2 使情景回忆暴跌 $-95.18\%$ 而局部仅变 $-0.39\%$；置零槽位 3--5 情景零掉点（$0.00\%$）而局部暴跌 $-36.20\%$。
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig4_beyond_window_dissociation.pdf}
+  \caption{\textbf{打破 $W{=}32$ 注意力窗口墙与精确正交双重分离。}(a) 仅 +6 参数即在 $18\times W$ 窗外保持高达 98.4\% 情景召回，对称槽位与 \texttt{MonoGPT} 全线失败；(b) 快/慢槽位因果消融呈现 100\% 正交分工。}
+  \label{fig:zh_beyond}
+\end{figure}
+
+\subsection{WikiText-2 3 种子 $\times$ 8 Epochs 主会级对决（v6.1 vs.\ 9 层 MonoGPT）}
+大一统 \texttt{SwarmLM v6.1} 采用 $4{+}4{=}8$ 层 RoPE + 紧凑 $d_s{=}80$（1.9\,KB $O(1)$ 状态）+ 训练中期无缝剪枝 \texttt{Explorer}（保留存活参数 AdamW 动量，最终 \textbf{4,727,832} 参数，比 9 层 LLaMA 比例 \texttt{MonoGPT\_9L} 的 4,827,600 \emph{还少 10 万参数}）。综合图~\ref{fig:zh_wiki}、图~\ref{fig:zh_stab} 与表~\ref{tab:zh_v61}：
+\begin{itemize}
+  \item \textbf{全 3/3 种子跨窗边界完胜与 $>4\sigma$ 因果铁证}：$W{=}256$ Chunk-0 达 \textbf{81.26 $\pm$ 1.64} vs.\ \texttt{MonoGPT\_9L} 84.80 $\pm$ 0.20（\textbf{$-$3.54 PPL}），$W{=}128$ 达 \textbf{83.40 $\pm$ 1.51} vs.\ 86.86 $\pm$ 0.24（\textbf{$-$3.46 PPL}），并大幅领先冷重置（88.16）与错文档黑板（90.54）；Seed 42 全维度横扫 \texttt{MonoGPT\_9L}（\textbf{64.74} vs.\ 65.55）；
+  \item \textbf{1,444 窗口（37 万 token）零重置稳定与 5.8$\times$--22$\times$ LOO 跃升}：Seed 42 单流全程保持 64.74 PPL，范数稳定在 \textbf{8.5238 / 8.5248 / 8.5296}（漂移 \textbf{$<0.07\%$}）；三联体 LOO 总贡献跃升至 $+10.97$--$+29.43$ PPL；
+  \item \textbf{Stage B 大一统（v4.3 + v5.1 + v6.1）}：在 43.5\% 唤醒率下进一步将 Test PPL 降至 \textbf{62.12}（Chunk-0 77.59），错误唤醒（\texttt{Inverted}）退化至 65.15（$+3.03$ PPL）。
+\end{itemize}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig2_wikitext2_main.pdf}
+  \caption{\textbf{WikiText-2 从 v4.0 到 v6.1 的 $-$40.9 PPL 演进与 3 种子跨窗边界全胜。}}
+  \label{fig:zh_wiki}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig5_stability_and_loo.pdf}
+  \caption{\textbf{1,444 窗口（37 万 token）零重置范数稳定性与专才反事实 LOO 贡献跃升。}}
+  \label{fig:zh_stab}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Official WikiText-2 3 种子 $\times$ 8 Epochs 主对决}（Apple M6 MPS，Seeds 42, 137, 2026）。}
+\label{tab:zh_v61}
+\small
+\begin{tabular}{lccccc}
+\toprule
+\textbf{系统 / 评测模式} & \textbf{最终参数} & \textbf{W=256 全局} & \textbf{W=256 Chunk-0 $\downarrow$} & \textbf{W=128 全局} & \textbf{W=128 Chunk-0 $\downarrow$} \\
+\midrule
+MonoGPT\_9L（LLaMA 比例，3 种子） & 4,827,600 & \textbf{65.48 $\pm$ 1.03} & 84.80 $\pm$ 0.20 & \textbf{67.54 $\pm$ 0.88} & 86.86 $\pm$ 0.24 \\
+\textbf{SwarmLM v6.1 Carry（1.9\,KB，3 种子）} & \textbf{4,727,832} & 67.37 $\pm$ 1.93 & \textbf{81.26 $\pm$ 1.64} & 68.79 $\pm$ 1.83 & \textbf{83.40 $\pm$ 1.51} \\
+\quad \emph{因果对照：Cold Reset / Shuffled} & 4,727,832 & 68.20 / 69.46 & 88.16 / 90.54 & 70.34 / --- & --- \\
+\midrule
+Seed 42：MonoGPT\_9L & 4,827,600 & 65.55 & 84.88 & 67.52 & 86.54 \\
+\textbf{Seed 42：SwarmLM v6.1} & \textbf{4,727,832} & \textbf{64.74} (\textbf{$-$0.81}) & \textbf{79.14} (\textbf{$-$5.74}) & \textbf{66.32} (\textbf{$-$1.20}) & \textbf{81.45} (\textbf{$-$5.09}) \\
+\textbf{Stage B：v4.3+v5.1+v6.1（43.5\% 唤醒）} & \textbf{4,727,924} & \textbf{62.12} (Inv 65.15) & \textbf{77.59} & --- & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{局限与下一步大规模扩展}
+我们也诚实报告两项关键工程发现：(1)~在 $d_s{=}80$ 紧凑设定下，Seed 42/137 上强制在 \texttt{Explorer} 仍具 $30\%$--$38\%$ 竞价时剪枝拉大了种子间方差（$\pm 1.93$ vs.\ $\pm 1.03$），后续应严格以 $\alpha_{\text{Explorer}} < 0.05$ 为自然退役触发阈值；(2)~大批量预填充下的稀疏加速需定制 Triton/Metal 掩码块算子以消除动态 \texttt{.nonzero()} 的 CPU$\leftrightarrow$GPU 同步开销。下一步我们将把 \texttt{SwarmLM v6.1} 拓展至 $50\text{M}$--$300\text{M}$ 参数与多领域大规模语料（TinyStories、FineWeb-Edu 与仓库级代码基准），进一步检验原生多智能体神经架构的规模缩放定律。
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

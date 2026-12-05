@@ -1,9 +1,12 @@
 \documentclass[10pt]{article}
 
-\usepackage[margin=0.92in]{geometry}
+\usepackage[margin=0.88in]{geometry}
 \usepackage{amsmath,amssymb,amsfonts,amsthm}
 \usepackage{booktabs}
 \usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{enumitem}
 \usepackage{algorithm}
 \usepackage{algpseudocode}
 \usepackage{hyperref}
@@ -20,11 +23,14 @@
   urlcolor=blue!60!black
 }
 
+\setlist[itemize]{leftmargin=1.4em,itemsep=2pt,topsep=3pt}
+\setlist[enumerate]{leftmargin=1.6em,itemsep=2pt,topsep=3pt}
+
 \title{\textbf{LBS-Swarm \& SwarmLM: Native Multi-Agent Neural Reasoning, Surprise-Driven Asynchronous Clocks, and Infinite-Horizon Streaming Blackboards}}
 
 \author{
   Ethan-Guan \quad \& \quad LBS-Swarm Open Research Project \\
-  \texttt{Code, Benchmarks \& Observatory: https://github.com/Ethan-Guan/lbs-swarm}
+  \texttt{Code, Benchmarks \& Observatory: \url{https://github.com/Ethan-Guan/lbs-swarm}}
 }
 \date{December 2026}
 
@@ -44,32 +50,42 @@ Across \textbf{six verifiable benchmarks} on consumer Apple Silicon (M6 MPS) aga
 (3)~Real executable Python Bug Localization: \textbf{+5.33\% Top-1 / +7.92\% Top-2} over $2\times$ monolithic with emergent bug-type routing;
 (4)~Official HuggingFace \textbf{AI2 ARC} over \texttt{SmolLM2-135M}: \textbf{67.09\%} ARC-Easy Test (+7.62\% over zero-shot) and strictly monotonic $T{=}1{\to}8$ scaling on ARC-Challenge;
 (5)~Dual-Timescale Beyond-Window Memory (3 seeds, $W{=}32$): up to \textbf{100.0\%} ID and \textbf{96.7\%--98.4\%} zero-shot recall at \textbf{$18\times$ beyond the attention window} (576 tokens) with exact orthogonal \textbf{Double Dissociation} ($-95.18\% / -0.39\%$ vs.\ $0.00\% / -36.20\%$), where symmetric slots ($5.7\%$) and \texttt{MonoGPT} ($6.1\%$) collapse to chance; and
-(6)~Official \textbf{WikiText-2} from-scratch LM: \texttt{SwarmLM v4.1} beats matched 7L \texttt{MonoGPT} by \textbf{$-$3.96 PPL} (87.19 vs.\ 91.15); our 3-seed $\times$ 8-epoch \texttt{SwarmLM v6.1} ($4.73\text{M}$ post-prune, $100\text{K}$ \emph{smaller} than 9L \texttt{MonoGPT} $4.83\text{M}$) achieves a unanimous 3/3-seed cross-window boundary victory (\textbf{81.26 $\pm$ 1.64} vs.\ 84.80 $\pm$ 0.20 Chunk-0 PPL, \textbf{$-$3.54 PPL}; Seed-42 full sweep \textbf{64.74} vs.\ 65.55 overall; Grand-Unified Stage-B \textbf{62.12 PPL} at 43.5\% wake) while maintaining $<0.4\%$ state-norm drift across \textbf{1,444 consecutive windows (370K tokens)}.
+(6)~Official \textbf{WikiText-2} from-scratch LM: \texttt{SwarmLM v4.1} beats matched 7L \texttt{MonoGPT} by \textbf{$-$3.96 PPL} (87.19 vs.\ 91.15); our 3-seed $\times$ 8-epoch \texttt{SwarmLM v6.1} ($4.73\text{M}$ post-prune, $100\text{K}$ \emph{smaller} than 9L \texttt{MonoGPT} $4.83\text{M}$) achieves a unanimous 3/3-seed cross-window boundary victory (\textbf{81.26 $\pm$ 1.64} vs.\ 84.80 $\pm$ 0.20 Chunk-0 PPL, \textbf{$-$3.54 PPL}; Seed-42 full sweep \textbf{64.74} vs.\ 65.55 overall; Grand-Unified Stage-B \textbf{62.12 PPL} at 43.5\% wake) while maintaining $<0.07\%$ state-norm drift across \textbf{1,444 consecutive windows (370K tokens)}.
 \end{abstract}
 
 \section{Introduction}
-The scaling of monolithic Transformers has driven dramatic progress across language, vision, and code, yet single-network computation faces four intertwined structural limitations:
+The scaling of monolithic Transformers~\cite{vaswani2017attention} has driven dramatic progress across language, vision, and code, yet single-network computation faces four intertwined structural limitations:
 (1)~fixed vertical depth bounds iterative deduction on out-of-distribution (OOD) reasoning horizons;
 (2)~post-hoc multi-agent frameworks serialize high-dimensional internal states into slow, lossy natural-language messages across homogeneous clones;
 (3)~standard causal Transformers spend identical vertical FLOPs on trivial boilerplate and abrupt semantic transitions alike; and
 (4)~finite attention windows $W$ suffer sharp cold-start forgetting across segment boundaries unless KV-cache memory scales linearly $O(L)$ and attention quadratically $O(L^2)$.
 
-Inspired by Minsky's \emph{Society of Mind}~\cite{minsky1986society}, Global Workspace Theory~\cite{goyal2021coordination}, and Predictive Processing~\cite{friston2010free}, we ask whether a \emph{native multi-agent neural architecture}---trained end-to-end from random initialization---can simultaneously overcome all four bottlenecks. We present an evolutionary research arc from \textbf{LBS-Swarm (v2.2--v3.0)} to \textbf{SwarmLM (v4.0--v6.1)}, validated end-to-end on consumer Apple Silicon (M6 MPS) with strict parameter parity ($0.00\%$--$0.06\%$).
+Inspired by Minsky's \emph{Society of Mind}~\cite{minsky1986society}, Global Workspace Theory~\cite{baars1988cognitive,goyal2021coordination}, and Predictive Processing~\cite{friston2010free}, we ask whether a \emph{native multi-agent neural architecture}---trained end-to-end from random initialization---can simultaneously overcome all four bottlenecks. We present a complete research arc from \textbf{LBS-Swarm (v2.2--v3.0)} to \textbf{SwarmLM (v4.0--v6.1)} (Figure~\ref{fig:arch}), validated end-to-end on consumer Apple Silicon (M6 MPS) with strict parameter parity ($0.00\%$--$0.06\%$).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig1_architecture.pdf}
+  \caption{\textbf{Grand-Unified SwarmLM v6.1 Architecture.} Fast System-1 RoPE+SwiGLU layers ($4$ stem + $4$ upper, $d{=}192$) handle local token syntax within window $W{=}256$. Slow System-2 operates in a compact semantic bottleneck ($d_s{=}80$, chunk $C{=}16$): a strictly causal Free-Energy \texttt{SurpriseClockGate} ($\sim$390 params) wakes the pruned heterogeneous triad (\texttt{Formalizer}, \texttt{Memory}, \texttt{Critic}) only on high-surprise shifts, updating a 6-slot ($1.9$\,KB) persistent blackboard via a provably norm-bounded \textbf{Selective Convex Memory Update} (+6 multi-timescale inertia params) that streams $O(1)$ state seamlessly across arbitrarily many windows without KV-cache growth.}
+  \label{fig:arch}
+\end{figure}
 
 \paragraph{Summary of Contributions.}
 \begin{enumerate}
-  \item \textbf{Differentiable Latent Blackboard, Architectural Heterogeneity \& Zero-Centered LOO Credit (v2.2--v3.0)}: A Markovian workspace $B^{(t)} \in \mathbb{R}^{S \times d}$ shared by structurally distinct micro-agents (\texttt{Explorer}, bilinear \texttt{Formalizer}, \texttt{Axial-2D Spatialist}~\cite{ho2019axial}, GRU \texttt{Memory}, and two-phase \texttt{Peer-Aware Critic}) selected dynamically by a Straight-Through~\cite{bengio2013estimating} Top-$k$ \texttt{SwarmTeamRouter}~\cite{fedus2022switch}. Our $1/K$-centered counterfactual LOO alignment cures the early starvation trap of naive sigmoid credit ($\sigma(0){=}0.5 \neq 1/K$), eliminating dead agents across every benchmark.
-  \item \textbf{Dual-Clock SwarmLM, Chunk-JEPA, Developmental Scaffold Pruning \& Logit Lens (v4.0--v4.3)}: Separating fast RoPE+SwiGLU~\cite{su2024roformer} syntax layers from a bottleneck chunk-level swarm trained with crisp $+16$-token Chunk-JEPA~\cite{assran2023ijepa} lookahead beats matched 7L \texttt{MonoGPT} by \textbf{$-$3.96 PPL} on WikiText-2~\cite{merity2016pointer}. Discovering the \emph{Scaffolding Specialist Effect}, we introduce post-bootstrap physical pruning (\texttt{prune\_agent("Explorer")}) and a zero-parameter \texttt{BlackboardLogitLens}~\cite{nostalgebraist2020logitlens} semantic probe.
+  \item \textbf{Differentiable Latent Blackboard, Architectural Heterogeneity \& Zero-Centered LOO Credit (v2.2--v3.0)}: A Markovian workspace $B^{(t)} \in \mathbb{R}^{S \times d}$ shared by structurally distinct micro-agents (\texttt{Explorer}, bilinear \texttt{Formalizer}, \texttt{Axial-2D Spatialist}~\cite{ho2019axial}, GRU \texttt{Memory}~\cite{cho2014gru}, and two-phase \texttt{Peer-Aware Critic}) selected dynamically by a Straight-Through~\cite{bengio2013estimating} Top-$k$ \texttt{SwarmTeamRouter}~\cite{fedus2022switch}. Our $1/K$-centered counterfactual LOO alignment cures the early starvation trap of naive sigmoid credit ($\sigma(0){=}0.5 \neq 1/K$), eliminating dead agents across every benchmark.
+  \item \textbf{Dual-Clock SwarmLM, Chunk-JEPA, Developmental Scaffold Pruning \& Logit Lens (v4.0--v4.3)}: Separating fast RoPE~\cite{su2024roformer}+SwiGLU~\cite{shazeer2020glu} syntax layers from a bottleneck chunk-level swarm trained with crisp $+16$-token Chunk-JEPA~\cite{assran2023ijepa} lookahead beats matched 7L \texttt{MonoGPT} by \textbf{$-$3.96 PPL} on WikiText-2~\cite{merity2016pointer}. Discovering the \emph{Scaffolding Specialist Effect}, we introduce post-bootstrap physical pruning (\texttt{prune\_agent("Explorer")}) and a zero-parameter \texttt{BlackboardLogitLens}~\cite{nostalgebraist2020logitlens} semantic probe.
   \item \textbf{Free-Energy Surprise-Triggered Asynchronous Slow Clock (v5.0--v5.1)}: Reusing the causal Chunk-JEPA predictor as a top-down expectation generator ($\sim$390 parameters), System-2 sleeps (0 steps) during predictable prose and wakes asynchronously on section headers and entity introductions, validated across 3/3 matched-budget causal controls and yielding \textbf{+56.0\%} real $B{=}1$ streaming speedup on M6 MPS when paired with v4.3 pruning.
   \item \textbf{Infinite-Horizon Multi-Timescale Streaming Blackboard (v6.0--v6.1)}: Adding just \textbf{6 parameters} (a log-spaced Fast$\to$Slow slot inertia ladder) and a provably norm-bounded \textbf{Selective Convex Memory Update} transforms the blackboard into an $O(1)$ (1.9--3.0\,KB) persistent streaming workspace that breaks the Transformer attention-window barrier ($98.4\%$ zero-shot recall at $18\times W$ with orthogonal Double Dissociation), wins 3/3 seeds at WikiText-2 window boundaries (\textbf{$-$3.54 Chunk-0 PPL} with $100\text{K}$ fewer parameters than 9L \texttt{MonoGPT}), and remains stable across \textbf{1,444 consecutive windows (370K tokens)}.
 \end{enumerate}
 
 \section{Related Work}
 \paragraph{Multi-Agent RL \& Latent Communication.}
-Recent systems replace prompt chains with end-to-end multi-agent RL over pretrained LLMs: $s^3$~\cite{s3swarm2026} learns decentralized communication; MAE~\cite{mae2025} and CORY~\cite{cory2026} co-evolve proposer/solver/judge roles; Dr.\ MAS~\cite{drmas2026} stabilizes multi-agent advantage normalization; and LatentMAS~\cite{latentmas2025} communicates via continuous hidden working memory. Whereas these post-train monolithic LLMs, LBS-Swarm and SwarmLM build \emph{architecturally native} multi-agent collectives from scratch.
+Recent systems replace prompt chains with end-to-end multi-agent RL over pretrained LLMs: $s^3$~\cite{s3swarm2026} learns decentralized communication; MAE~\cite{mae2025} and CORY~\cite{cory2026} co-evolve proposer/solver/judge roles; Dr.\ MAS~\cite{drmas2026} stabilizes multi-agent advantage normalization; and LatentMAS~\cite{latentmas2025} communicates via continuous hidden working memory. Whereas these post-train monolithic LLMs, LBS-Swarm and SwarmLM build \emph{architecturally native} multi-agent collectives from random initialization.
 
-\paragraph{Modular Recurrence, Adaptive Compute \& Long-Context Memory.}
-Our latent blackboard generalizes Universal Transformers~\cite{dehghani2019universal}, Global Workspace networks~\cite{goyal2021coordination}, and sparse MoE~\cite{shazeer2017outrageously,fedus2022switch} from token-level FFN routing to multi-step heterogeneous deliberation. Our v5.0 asynchronous clock operationalizes predictive-error gating~\cite{friston2010free} via STE~\cite{bengio2013estimating}; our v4.3 probe adapts the Logit Lens~\cite{nostalgebraist2020logitlens} to zero-overhead blackboard inspection; and our v6.0 selective convex streaming blackboard complements segment-level recurrence (Transformer-XL~\cite{dai2019transformerxl}) and selective state spaces (Mamba~\cite{gu2023mamba}) by maintaining a compact $O(1)$ multi-timescale workspace written collaboratively by heterogeneous specialists.
+\paragraph{Modular Recurrence, Adaptive Compute \& Developmental Pruning.}
+Our latent blackboard generalizes Universal Transformers~\cite{dehghani2019universal}, Global Workspace networks~\cite{baars1988cognitive,goyal2021coordination}, and sparse MoE~\cite{shazeer2017outrageously,fedus2022switch} from token-level FFN routing to multi-step heterogeneous deliberation. Our v5.0 asynchronous clock operationalizes predictive-error gating~\cite{friston2010free} via STE~\cite{bengio2013estimating}, complementing token-level adaptive computation (ACT~\cite{graves2016adaptive}, CALM~\cite{schuster2022calm}) with chunk-level System-2 interrupts. Our v4.3 developmental scaffold pruning connects structurally to the Lottery Ticket / pruning-after-training literature~\cite{frankle2019lottery}, while our zero-overhead blackboard probe extends the Logit Lens~\cite{nostalgebraist2020logitlens}.
+
+\paragraph{Long-Context Recurrence \& Selective State-Space Memory.}
+Our v6.0 Selective Convex Memory Update draws directly on gated recurrent memory principles (LSTM~\cite{hochreiter1997lstm}, GRU~\cite{cho2014gru}) and complements segment-level recurrence (Transformer-XL~\cite{dai2019transformerxl}, Compressive Transformers~\cite{rae2020compressive}, Recurrent Memory Transformers~\cite{bulatov2022rmt}) and linear-time selective state spaces (Mamba~\cite{gu2023mamba}) by maintaining a compact $O(1)$ multi-timescale workspace written collaboratively by heterogeneous specialists.
 
 \section{Method: LBS-Swarm v2.2--v3.0}
 \subsection{System Overview and Deliberation Algorithm}
@@ -97,10 +113,10 @@ Given task-encoded tokens $H_{\text{ctx}} \in \mathbb{R}^{L \times d}$ (shared i
 
 \subsection{Heterogeneous Cognitive Gene Pool and Zero-Centered LOO Credit}
 Each specialist owns independent weights and a role embedding $e_i^{\text{role}} \in \mathbb{R}^d$, cross-attending from $B^{(t-1)} + e_i^{\text{role}}$ to $H_{\text{ctx}}$:
-\textbf{Explorer} (global self-attention + SwiGLU),
+\textbf{Explorer} (global self-attention + SwiGLU~\cite{shazeer2020glu}),
 \textbf{Formalizer} (gated bilinear relational message passing $W_{\text{bind}} h \odot m_{\text{rel}}$),
 \textbf{Axial-2D Spatialist} ($3\times 3$ depthwise Conv2D fused with row/column axial self-attention~\cite{ho2019axial} on $6\times 6$ grids, or 1D depthwise convolutions on sequences),
-\textbf{Memory} (GRU-gated sequential state accumulator), and
+\textbf{Memory} (GRU-gated~\cite{cho2014gru} sequential state accumulator), and
 \textbf{Peer-Aware Critic} (4-way contrastive conflict gate over $[\tilde{B}, C_4, \tilde{B}-C_4, \tilde{B}\odot C_4]$).
 
 During training we sample $T \sim \text{Uniform}(2, 6)$ and minimize
@@ -114,7 +130,7 @@ Centering zero utility at $1/K$ (rather than naive $\sigma(0){=}0.5$) eliminates
 
 \section{Structured Reasoning and Mainstream LLM Benchmarks (v2.2--v3.0)}
 \label{sec:reasoning}
-All experiments run in PyTorch 2.8.0 on an Apple M6 (16\,GB unified memory, MPS backend) with linear LR warmup and cosine decay. Every monolithic baseline shares the exact same task encoder and readout head as LBS-Swarm ($0.00\%$--$0.06\%$ parameter parity). Table~\ref{tab:four_benchmarks} summarizes our first four benchmarks:
+All experiments run in PyTorch 2.8.0 on an Apple M6 (16\,GB unified memory, MPS backend) with AdamW~\cite{loshchilov2019adamw}, linear LR warmup, and cosine decay. Every monolithic baseline shares the exact same task encoder and readout head as LBS-Swarm ($0.00\%$--$0.06\%$ parameter parity). Table~\ref{tab:four_benchmarks} summarizes our first four benchmarks:
 (1)~\textbf{Multi-Hop Symbolic Logic} ($4{,}000$ train 2--4 hops / $600$ OOD 5--8 hops, 3 balanced classes);
 (2)~\textbf{Mini-ARC $6\times 6$} ($4{,}000$ train / disjoint OOD rule compositions);
 (3)~\textbf{Real Executable Python Bug Localization} (verified under Python's \texttt{exec()}, 13-class line localization, OOD 10--12 longer lines); and
@@ -157,14 +173,14 @@ All experiments run in PyTorch 2.8.0 on an Apple M6 (16\,GB unified memory, MPS 
 \label{sec:v4}
 \subsection{Dual-Clock Chunked Blackboard and Chunk-JEPA Lookahead}
 To extend native multi-agent collectives to \emph{from-scratch autoregressive language modeling}, \textbf{SwarmLM} splits generation into two strictly causal clocks:
-(1)~\textbf{Fast Clock (System-1)}: Pre-LN RoPE~\cite{su2024roformer} + SwiGLU stem and upper decoder layers handling local syntax;
+(1)~\textbf{Fast Clock (System-1)}: Pre-LN RoPE~\cite{su2024roformer} + SwiGLU~\cite{shazeer2020glu} stem and upper decoder layers handling local syntax;
 (2)~\textbf{Slow Clock (System-2)}: an amortized heterogeneous blackboard operating only at chunk boundaries of $C$ tokens ($C{=}16$) inside a bottleneck semantic subspace $d_{\text{swarm}} < d_{\text{model}}$. After chunk $c$ finishes, the swarm updates $B^{(c)} \to B^{(c+1)}$ conditioned strictly on $H_{\text{chunk}}^{(c)}$; upper blocks condition chunk $c{+}1$ tokens via bottleneck cross-attention modulated by a channel-wise gate $\tanh(g_{\text{bb}})$. Perturbation unit tests verify zero future-token leakage ($<10^{-5}$ max logit diff).
 A lightweight \textbf{Chunk-JEPA}~\cite{assran2023ijepa} head trains $B^{(c+1)}$ to predict $\text{sg}(\text{mean}(H_{\text{chunk}}^{(c+1)}))$ via cosine distance $\mathcal{L}_{\text{jepa}}$, equipping the slow workspace with multi-token lookahead.
 
 \subsection{WikiText-2 v4.0--v4.2 Results and the Scaffolding Specialist Effect}
-On official \texttt{Salesforce/wikitext} (\texttt{wikitext-2-raw-v1})~\cite{merity2016pointer} (deterministic ByteLevel BPE-4096, $3.10\text{M}$ train tokens, 5 epochs, $W{=}256$), Table~\ref{tab:v4_wikitext} shows two foundational laws:
+On official \texttt{Salesforce/wikitext} (\texttt{wikitext-2-raw-v1})~\cite{merity2016pointer} (deterministic ByteLevel BPE-4096, $3.10\text{M}$ train tokens, 5 epochs, $W{=}256$), Table~\ref{tab:v4_wikitext} and Figure~\ref{fig:wikitext}(a) establish two foundational laws:
 (i)~\textbf{Chunk-JEPA Horizon Law}: removing JEPA degrades v4.0 by $+12.93$ PPL ($90.07 \to 103.00$), whereas blurring $+16/+64$ (\texttt{Multi-JEPA}) degrades PPL to $99.46$; crisp single-chunk $+16$ JEPA with bottleneck compression (\texttt{SwarmLM v4.1}, $4.96\text{M}$) reaches \textbf{87.19 Test PPL (1.8475 BPB)}, beating strictly parameter-matched $5.00\text{M}$ 7L \texttt{MonoGPT} (\textbf{91.15 PPL}, \textbf{$-$3.96 PPL}) as well as $5.61\text{M}$ ($87.28$) and $8.42\text{M}$ ($96.27$) monolithic GPTs.
-(ii)~\textbf{Scaffolding Specialist Effect}: in v4.1, \texttt{WriteArbiter} autonomously retired \texttt{Explorer} to $0.08\%$ write share ($0.00$ LOO), handing $99.9\%$ bandwidth to [\texttt{Memory}, \texttt{Formalizer}, \texttt{Critic}]. Yet removing \texttt{Explorer} at \emph{initialization} (\texttt{v4.2 Triad}) degraded PPL by $+9.47$ ($87.19 \to 96.66$), proving \texttt{Explorer} is a \emph{developmental scaffold} needed during early workspace formation.
+(ii)~\textbf{Scaffolding Specialist Effect}: in v4.1, \texttt{WriteArbiter} autonomously retired \texttt{Explorer} to $0.08\%$ write share ($0.00$ LOO), handing $99.9\%$ bandwidth to [\texttt{Memory}, \texttt{Formalizer}, \texttt{Critic}]. Yet removing \texttt{Explorer} at \emph{initialization} (\texttt{v4.2 Triad}) degraded PPL by $+9.47$ ($87.19 \to 96.66$), proving \texttt{Explorer} is a \emph{developmental scaffold} required during early workspace formation.
 
 \begin{table}[t]
 \centering
@@ -188,7 +204,7 @@ SwarmLM v4.2 Triad Init-Pruned ($T{=}1$ / RandT) & 4,936,898 & 96.66 / 93.86 & 1
 \subsection{v4.3 Developmental Scaffold Pruning and Zero-Overhead Logit Lens Probe}
 Because \texttt{WriteArbiter}'s bid network is weight-shared across agents, \texttt{SwarmLM.prune\_agent("Explorer")} physically deletes \texttt{Explorer} after developmental convergence with zero arbiter surgery. On a 4-epoch Quad bootstrap (\texttt{Explorer} retired to $3.86\%$ bid), zero-shot pruning freed $248{,}960$ parameters ($4.96\text{M} \to 4.71\text{M}$) at only \textbf{$\Delta = +0.11$ Test PPL} ($111.26 \to 111.37$) while immediately accelerating end-to-end throughput by \textbf{+5.2\%} ($85{,}147 \to 89{,}568$ tok/s); 2 recovery epochs reached \textbf{93.86 PPL} ($-2.80$ PPL better than init-pruned \texttt{v4.2 Triad} using $222\text{K}$ fewer parameters), with all three surviving specialists showing positive LOO utility (\texttt{Memory} $+0.94$, \texttt{Critic} $+0.28$, \texttt{Formalizer} $+0.09$).
 
-To inspect what the latent blackboard encodes without training any auxiliary probe, our zero-parameter \textbf{Blackboard Logit Lens}~\cite{nostalgebraist2020logitlens} projects slot states and per-agent deltas directly through the model's existing \texttt{upper[0].bb\_out\_up} $\to$ \texttt{final\_norm} $\to$ tied \texttt{lm\_head} pathway. Across real WikiText-2 passages, slot norms remain tightly bounded (\texttt{max\_norm\_ratio} $1.41$--$1.59$) while decoding clear emergent lexical roles: \texttt{Critic} anchors discourse connectives (\texttt{,}, \texttt{and}, \texttt{of}, \texttt{in}), \texttt{Formalizer} tracks structural/compound punctuation (\texttt{=}, \texttt{-@}, \texttt{''}, \texttt{\&}), and \texttt{Memory} carries clause boundaries, tense, and named-entity anchors (\texttt{.}, \texttt{were}, \texttt{are}, \texttt{Street}).
+To inspect what the latent blackboard encodes without training any auxiliary probe, our zero-parameter \textbf{Blackboard Logit Lens}~\cite{nostalgebraist2020logitlens} projects slot states and per-agent deltas directly through the model's existing \texttt{upper[0].bb\_out\_up} $\to$ \texttt{final\_norm} $\to$ tied \texttt{lm\_head} pathway. Across real WikiText-2 passages, slot norms remain tightly bounded (\texttt{max\_norm\_ratio} $1.41$--$1.59$) while decoding clear emergent lexical roles (Appendix~\ref{app:trace}): \texttt{Critic} anchors discourse connectives (\texttt{,}, \texttt{and}, \texttt{of}, \texttt{in}), \texttt{Formalizer} tracks structural/compound punctuation (\texttt{=}, \texttt{-@}, \texttt{''}, \texttt{\&}), and \texttt{Memory} carries clause boundaries, tense, and named-entity anchors (\texttt{.}, \texttt{were}, \texttt{are}, \texttt{Street}).
 
 \section{SwarmLM v5.0--v5.1: Free-Energy Surprise-Triggered Asynchronous Slow Clock}
 \label{sec:v5}
@@ -203,8 +219,15 @@ $\ell_c^{\text{wake}} = \text{softplus}(w_1) z_c^{\text{jepa}} + \text{softplus}
 $p_c^{\text{wake}} = \sigma(\ell_c^{\text{wake}})$.
 Training minimizes $\mathcal{L}_{\text{wake}} = (\bar{p} - \rho_{\text{target}})^2$ via Straight-Through Estimation~\cite{bengio2013estimating} (in v5.1 preceded by a 3-epoch \emph{Developmental Clock Warmup} and 1-epoch smooth soft-gate annealing to prevent early \texttt{Formalizer} starvation), while eval switches to physical sparse execution---including a \textbf{zero-sync $B{=}1$ streaming fast path} eliminating batched \texttt{.nonzero()} Metal CPU$\leftrightarrow$GPU host syncs.
 
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig3_surprise_clock.pdf}
+  \caption{\textbf{Emergent Predictive Processing and Measured Hardware Speedup (SwarmLM v5.1, Apple M6 MPS).} (a) On WikiText-2's Du Fu biography, System-2 sleeps across consecutive smooth commentary chunks (Chunks 6--10, 0 Swarm FLOPs) and fires a \textbf{94.3\%} confidence interrupt ($2.7\times$ JEPA spike) directly on \texttt{"= = = Early years = = ="} and \textbf{78.6\%} on new entity \texttt{"Du Shenyan"}. (b) Zero-sync $B{=}1$ streaming skipping combined with v4.3 zero-shot \texttt{Explorer} pruning ($\Delta{=}+0.00$ PPL) delivers up to \textbf{+56.0\%} real throughput speedup (9,376 vs.\ 6,010 tok/s).}
+  \label{fig:surprise}
+\end{figure}
+
 \subsection{Causal Controls, Pareto Elasticity, Emergent Traces, and +56.0\% Hardware Speedup}
-Table~\ref{tab:v5_surprise} summarizes three independent 5-epoch WikiText-2 models on Apple M6 MPS. Across \textbf{3/3 models}, the within-checkpoint causal ordering holds strictly:
+Table~\ref{tab:v5_surprise} and Figure~\ref{fig:surprise} summarize three independent 5-epoch WikiText-2 models on Apple M6 MPS. Across \textbf{3/3 models}, the within-checkpoint causal ordering holds strictly:
 $\text{Always-On} \approx \text{Surprise} \;(+0.01\text{--}0.04) < \text{Matched Random} < \text{Matched Inverted} \;(+0.18\text{--}0.27\text{ worse even at higher wake!}) \ll \text{Always-Off} \;(+2.20\text{--}2.72)$.
 Adjusting the inference threshold zero-shot on \texttt{v5.1} cuts \textbf{74.1\%} of Swarm calls ($100\% \to 25.9\%$ wake) for only $+0.18$ PPL ($96.31 \to 96.49$). Because v5.1's Developmental Clock Warmup preserves healthy specialization (\texttt{Formalizer} $44.6\%$, \texttt{Memory} $33.2\%$, \texttt{Critic} $21.4\%$, \texttt{Explorer} $0.79\%$), combining v4.3 zero-shot \texttt{Explorer} pruning (\textbf{$\Delta = +0.00$ PPL}, $4.71\text{M}$ params) with v5.1 sparse streaming delivers \textbf{+27.9\%} ($7{,}686$ tok/s at $52\%$ wake) to \textbf{+56.0\%} (\textbf{9,376 tok/s} at $34\%$ wake) real $B{=}1$ wall-clock speedup over synchronous v4.1 ($6{,}010$ tok/s).
 
@@ -227,9 +250,6 @@ v5.1\_DevWarmup ($T{\in}\{0,1\}$) & 51.8\% & 96.31 & \textbf{96.35} (+0.04) & 96
 \end{tabular}
 \end{table}
 
-\paragraph{Emergent Predictive Processing on Real Prose.}
-Without any document-structure labels, on WikiText-2's Du Fu biography passage, \texttt{SwarmLM v5.1} sleeps across consecutive smooth commentary chunks ($s_{\text{jepa}} \in [0.16, 0.22]$, $p_{\text{wake}} \approx 0.24$--$0.27$), then triggers a \textbf{94.3\% confidence interrupt} ($s_{\text{jepa}}$ jumps $2.7\times$ to $0.5075$, drift $0.5355$) on the exact chunk containing the section header \texttt{"= = = Early years = = ="}, sleeps again on continuation prose, and wakes ($78.6\%$) on the introduction of a new historical entity (\texttt{"His paternal grandfather was Du Shenyan"}).
-
 \section{SwarmLM v6.0--v6.1: Infinite-Horizon Multi-Timescale Streaming Blackboard}
 \label{sec:v6}
 \subsection{Selective Convex Memory Update and Multi-Timescale Slot Inertia}
@@ -246,6 +266,13 @@ Let $B^{(0)} \in \mathbb{R}^{S \times d_s}$ satisfy $\|B^{(0)}_{s}\|_2 \le M$ fo
 
 \subsection{Benchmark 6: 3-Seed Dual-Timescale Beyond-Window Memory \& Double Dissociation}
 To test whether our 6-parameter multi-timescale blackboard breaks the Transformer attention-window barrier, we construct a strictly beyond-window diagnostic ($W{=}32$, 16-way codes $\Rightarrow$ $6.25\%$ chance): Window 0 encodes an \texttt{EPISODIC} code; distractor windows $1\dots D$ continually inject fresh \texttt{LOCAL} codes; and Query Window $D{+}1$ queries \emph{both} the distant Window-0 episodic code and the recent Window-$D$ local code. Models ($1.55\text{M}$ params, $0.03\%$ parity) train \emph{only} on $D \in \{1,2\}$ and are evaluated zero-shot OOD up to $D{=}16$ (\textbf{576 tokens $= 18\times W$}).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig4_beyond_window_dissociation.pdf}
+  \caption{\textbf{Breaking the Attention-Window Barrier ($W{=}32$, $1.55\text{M}$ params).} (a) Trained solely on $D{\in}\{1,2\}$, \texttt{SwarmLM v6.0 MultiTimescale} (+6 params) extrapolates zero-shot to \textbf{98.4\%} at $D{=}16$ ($18\times W$), whereas symmetric \texttt{UniformSlots} ($5.7\%$) and \texttt{MonoGPT\_W32} ($6.1\%$) fail completely. (b) Causal slot-bank ablation at $D{=}4$ ($6\times W$) reveals \textbf{exact orthogonal Double Dissociation}: zeroing slots 0--2 destroys Episodic recall ($-95.2\%$) while sparing Local ($-0.4\%$); zeroing slots 3--5 spares Episodic ($0.0\%$ drop) while destroying Local ($-36.2\%$).}
+  \label{fig:beyond_window}
+\end{figure}
 
 \begin{table}[t]
 \centering
@@ -264,12 +291,19 @@ SwarmLM v6.0 UniformSlots & $6.2{\pm}0.4\%$ Ep & $7.5{\pm}1.2\%$ Ep & $5.2{\pm}0
 \end{tabular}
 \end{table}
 
-As shown in Table~\ref{tab:beyond_window} (and our single-seed diagnostic reaching \textbf{98.4\%} at $D{=}16$ with exact \textbf{$-95.18\% / -0.39\%$} vs.\ \textbf{$0.00\% / -36.20\%$} slot ablation drops), symmetric \texttt{UniformSlots} fails on 0/3 seeds due to destructive interference between episodic and local writes, whereas our 6-parameter inertia ladder breaks symmetry immediately so slots $0\text{--}2$ latch Window-0 episodic facts in one shot and lock ($z{\to}0$) across 16 distractor windows while slots $3\text{--}5$ absorb rolling local updates. (On Seed 137, symmetry breaking just began at step 600 at $12.0\%$ with the same directional double dissociation, explaining the 3-seed variance.)
+As shown in Figure~\ref{fig:beyond_window} and Table~\ref{tab:beyond_window}, symmetric \texttt{UniformSlots} fails on 0/3 seeds due to destructive interference between episodic and local writes, whereas our 6-parameter inertia ladder breaks symmetry immediately so slots $0\text{--}2$ latch Window-0 episodic facts in one shot and lock ($z{\to}0$) across 16 distractor windows while slots $3\text{--}5$ absorb rolling local updates. (On Seed 137, symmetry breaking just began at step 600 at $12.0\%$ with the same directional double dissociation, explaining the 3-seed variance.)
 
 \subsection{Main-Track 3-Seed $\times$ 8-Epoch Official WikiText-2 Showdown (SwarmLM v6.1)}
-In our initial 6-epoch v6.0 WikiText-2 run ($6\text{L}$ RoPE + $d_{\text{swarm}}{=}128$, $4.96\text{M}$ params), \texttt{SwarmLM v6.0} dropped Test PPL to $83.02$ and beat an 11-layer matched \texttt{MonoGPT} ($81.41$) by \textbf{$-$6.11 Chunk-0 PPL} ($94.70$ vs.\ $100.81$) and \textbf{$-$0.72 Q1 PPL} ($85.83$ vs.\ $86.55$), while remaining rock-solid over \textbf{1,444 consecutive single-stream windows (370K tokens)}: board Frobenius norms stayed flat across thirds ($10.86 / 10.91 / 10.90$, max $11.62$, $<0.4\%$ drift) and specialist LOO contributions surged \textbf{5.8$\times$} over v4.1 ($+7.72$ total PPL: \texttt{Formalizer} $+3.41$, \texttt{Critic} $+2.34$, \texttt{Memory} $+1.97$).
+In our initial 6-epoch v6.0 WikiText-2 run ($6\text{L}$ RoPE + $d_{\text{swarm}}{=}128$, $4.96\text{M}$ params), \texttt{SwarmLM v6.0} dropped Test PPL to $83.02$ and beat an 11-layer matched \texttt{MonoGPT} ($81.41$) by \textbf{$-$6.11 Chunk-0 PPL} ($94.70$ vs.\ $100.81$) and \textbf{$-$0.72 Q1 PPL} ($85.83$ vs.\ $86.55$), while remaining stable over \textbf{1,444 consecutive single-stream windows (370K tokens)} ($<0.4\%$ norm drift) and boosting specialist LOO contributions \textbf{5.8$\times$} over v4.1 ($+7.72$ total PPL: \texttt{Formalizer} $+3.41$, \texttt{Critic} $+2.34$, \texttt{Memory} $+1.97$).
 
-Guided by v6.0's depth diagnosis ($6\text{L}$ vs.\ $11\text{L}$), our Grand-Unified \textbf{SwarmLM v6.1} compresses the swarm bottleneck to $d_{\text{swarm}}{=}80$ ($61\%$ fewer swarm FLOPs, $1.9\text{ KB}$ $O(1)$ state), reinvesting parameters into an $8\text{L}$ RoPE backbone ($4$ stem + $4$ upper, pre-prune $4{,}825{,}832$ params) with seamless mid-training \texttt{Explorer} pruning preserving surviving AdamW momentum ($\to \mathbf{4{,}727{,}832}$ final params---$100\text{K}$ \emph{smaller} than our modern LLaMA-ratio 9-layer \texttt{MonoGPT\_9L} at $4{,}827{,}600$ params, $d_{\text{ff}}{=}520$, $0.04\%$ pre-prune parity). Table~\ref{tab:v61_multiseed} reports the full 3-seed $\times$ 8-epoch results at both $W{=}256$ and compact edge window $W{=}128$.
+Guided by v6.0's depth diagnosis ($6\text{L}$ vs.\ $11\text{L}$), our Grand-Unified \textbf{SwarmLM v6.1} compresses the swarm bottleneck to $d_{\text{swarm}}{=}80$ ($61\%$ fewer swarm FLOPs, $1.9\text{ KB}$ $O(1)$ state), reinvesting parameters into an $8\text{L}$ RoPE backbone ($4$ stem + $4$ upper, pre-prune $4{,}825{,}832$ params) with seamless mid-training \texttt{Explorer} pruning preserving surviving AdamW momentum ($\to \mathbf{4{,}727{,}832}$ final params---$100\text{K}$ \emph{smaller} than our modern LLaMA-ratio 9-layer \texttt{MonoGPT\_9L} at $4{,}827{,}600$ params, $d_{\text{ff}}{=}520$, $0.04\%$ pre-prune parity). Figure~\ref{fig:wikitext}, Figure~\ref{fig:stability}, and Table~\ref{tab:v61_multiseed} report the full 3-seed $\times$ 8-epoch results at both $W{=}256$ and compact edge window $W{=}128$.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig2_wikitext2_main.pdf}
+  \caption{\textbf{Official WikiText-2 Progression and 3-Seed Cross-Window Boundary Victory (Apple M6 MPS).} (a) Architectural evolution drops Test PPL by \textbf{$-$40.9 PPL} from v4.0 No-JEPA ($103.00$) to Grand-Unified v6.1+v5.1 ($62.12$ at $4.73\text{M}$ params and $43.5\%$ wake). (b) Across all 3 seeds (42, 137, 2026), \texttt{SwarmLM v6.1} ($4.73\text{M}$, $100\text{K}$ smaller) beats 9L \texttt{MonoGPT} ($4.83\text{M}$) unanimously at window cuts (\textbf{$-$3.54 PPL} at $W{=}256$, \textbf{$-$3.46 PPL} at $W{=}128$) and defeats \texttt{ColdReset} ($+6.90$) and \texttt{ShuffledBoard} ($+9.28$) by $>4\sigma$.}
+  \label{fig:wikitext}
+\end{figure}
 
 \begin{table}[t]
 \centering
@@ -292,22 +326,79 @@ Seed 42 Head-to-Head: MonoGPT\_9L & 4,827,600 & 65.55 & 84.88 (Q1: 70.51) & 67.5
 \end{tabular}
 \end{table}
 
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig5_stability_and_loo.pdf}
+  \caption{\textbf{Infinite-Horizon Stability and Specialist Essentiality Surge.} (a) Over 1,444 consecutive zero-reset test windows (370K tokens), blackboard Frobenius norms remain flat within theoretical $\sqrt{d_s}$ bounds ($<0.07\%$ drift for v6.1). (b) Total counterfactual LOO reliance climbs $5.8\times$--$22\times$ from cold-reset v4.1 ($+1.32$ PPL) to streaming v6.0 ($+7.72$ PPL) and pruned v6.1 ($+10.97$ to $+29.43$ PPL across seeds).}
+  \label{fig:stability}
+\end{figure}
+
 \paragraph{Key Empirical Insights from Multi-Seed v6.1.}
-(1)~\textbf{Unanimous 3/3 Boundary Victory, $<0.07\%$ 370K-Token Drift \& $>4\sigma$ Causal Proof}: On every seed, \texttt{SwarmLM v6.1} beats 9L \texttt{MonoGPT} at window cuts (\textbf{$-$3.54 PPL} at $W{=}256$, \textbf{$-$3.46 PPL} at $W{=}128$), and beats its own \texttt{ColdReset} by \textbf{$-$6.90 Chunk-0 PPL} and wrong-document \texttt{ShuffledBoard} by \textbf{$-$9.28 Chunk-0 PPL}. Over a single continuous 1,444-window (370K-token) test stream on Seed 42, \texttt{SwarmLM v6.1} maintains \textbf{64.74 PPL} with board norms \textbf{8.5238 / 8.5248 / 8.5296} (max $8.7844$, \textbf{$<0.07\%$ drift}).
-(2)~\textbf{Double-Digit Specialist Reliance}: Across all 3 seeds, masking the surviving triad causes $+10.97$ to $+29.43$ total LOO PPL increase (\texttt{Formalizer} $+9.77$ on Seed 42, \texttt{Critic} $+26.33$ on Seed 137, \texttt{Formalizer} $+7.53$ + \texttt{Memory} $+5.77$ on Seed 2026).
+(1)~\textbf{Unanimous 3/3 Boundary Victory, $<0.07\%$ 370K-Token Drift \& $>4\sigma$ Causal Proof}: On every seed, \texttt{SwarmLM v6.1} beats 9L \texttt{MonoGPT} at window cuts (\textbf{$-$3.54 PPL} at $W{=}256$, \textbf{$-$3.46 PPL} at $W{=}128$), and beats its own \texttt{ColdReset} by \textbf{$-$6.90 Chunk-0 PPL} and wrong-document \texttt{ShuffledBoard} by \textbf{$-$9.28 Chunk-0 PPL}. Over a single continuous 1,444-window (370K-token) test stream on Seed 42, \texttt{SwarmLM v6.1} maintains \textbf{64.74 PPL} with board norms \textbf{8.5238 / 8.5248 / 8.5296} (max $8.7844$, \textbf{$<0.07\%$ drift}, Figure~\ref{fig:stability}(a)).
+(2)~\textbf{Double-Digit Specialist Reliance}: Across all 3 seeds, masking the surviving triad causes $+10.97$ to $+29.43$ total LOO PPL increase (\texttt{Formalizer} $+9.77$ on Seed 42, \texttt{Critic} $+26.33$ on Seed 137, \texttt{Formalizer} $+7.53$ + \texttt{Memory} $+5.77$ on Seed 2026, Figure~\ref{fig:stability}(b)).
 (3)~\textbf{Grand-Unified Stage B Synergy}: Attaching \texttt{SurpriseClockGate} ($+92$ params) to Seed 42's pruned $4.73\text{M}$ streaming triad for 2 adaptation epochs drops Test PPL to \textbf{62.12} (\texttt{Chunk-0} $77.59$) at only \textbf{43.5\% wake rate} (saving $56.5\%$ of System-2 FLOPs), while waking on the \emph{wrong} low-surprise chunks (\texttt{Inverted} $65.15$) degrades PPL by $+3.03$---even worse than turning System-2 off ($64.94$).
 (4)~\textbf{Honest Variance \& Pruning-Gate Analysis}: While Seed 42 sweeps \texttt{MonoGPT\_9L} on every metric ($64.74$ vs.\ $65.55$), 3-seed overall mean PPL trails slightly ($67.37{\pm}1.93$ vs.\ $65.48{\pm}1.03$) because forced Ep-6 pruning fired on Seeds 42 and 137 while compact $d_{\text{swarm}}{=}80$ \texttt{Explorer} was still active ($30\%$--$38\%$ bid), whereas Seed 2026 retired cleanly ($0.15\%$ bid, $\Delta{=}-0.01$ PPL). Enforcing a strict retirement threshold ($\alpha_{\text{Explorer}} < 0.05$) before pruning is therefore essential in compact bottleneck regimes.
 
 \section{Discussion, Limitations, and Open-Source Release}
-Across six verifiable benchmarks spanning symbolic logic, 2D spatial induction, executable Python debugging, mainstream LLM science QA (\texttt{AI2 ARC}), beyond-window dual-timescale memory, and multi-seed autoregressive language modeling (\texttt{WikiText-2}), our v2.2--v6.1 arc demonstrates that native heterogeneous latent-blackboard collectives offer structural capabilities monolithic Transformers lack: iterative OOD reasoning, zero-overhead mechanistic interpretability, free-energy asynchronous compute elasticity, and $O(1)$-memory infinite-horizon streaming.
+Across six verifiable benchmarks spanning symbolic logic, 2D spatial induction, executable Python debugging, mainstream LLM science QA (\texttt{AI2 ARC}), beyond-window dual-timescale memory, and multi-seed autoregressive language modeling (\texttt{WikiText-2}), our v2.2--v6.1 arc demonstrates that native heterogeneous latent-blackboard collectives deliver structural capabilities monolithic Transformers lack: iterative OOD reasoning, zero-overhead mechanistic interpretability, free-energy asynchronous compute elasticity, and $O(1)$-memory infinite-horizon streaming.
 
 \paragraph{Limitations and Future Work.}
 (1)~While $B{=}1$ zero-sync skipping delivers up to $+56.0\%$ MPS speedup at $d_{\text{swarm}}{=}128$, batched prefill ($B{=}48$) via dynamic \texttt{.nonzero()} gather-scatter incurs CPU$\leftrightarrow$GPU sync overhead, and ultra-compact $d_{\text{swarm}}{=}80$ triads become dispatch-bound at $B{=}1$; custom Triton/Metal fused masked-block kernels will unlock batched sparse acceleration.
-(2)~Conditional pruning should trigger strictly upon empirical retirement ($\alpha_i < 0.05$) to reduce multi-seed variance.
-(3)~Scaling \texttt{SwarmLM v6.1} from $5\text{M}$ to $100\text{M}$--$1\text{B}$ parameters on multi-domain corpora (TinyStories, FineWeb-Edu, repository-scale code) is the immediate next frontier.
-All source code, 22 automated unit tests, GitHub Actions CI, raw Apple M6 MPS JSONs, and the interactive \emph{Swarm Observatory} web console are released under the MIT license at \texttt{https://github.com/Ethan-Guan/lbs-swarm}.
+(2)~Conditional pruning should trigger strictly upon empirical retirement ($\alpha_i < 0.05$) to eliminate premature-pruning variance across seeds.
+(3)~Scaling \texttt{SwarmLM v6.1} from $5\text{M}$ to $50\text{M}$--$1\text{B}$ parameters on multi-domain corpora (TinyStories, FineWeb-Edu, repository-scale code) is the immediate next frontier.
+All source code, 22 automated unit tests, GitHub Actions CI, figure-generation scripts, raw Apple M6 MPS JSONs, and the interactive \emph{Swarm Observatory} web console are released under the MIT license at \url{https://github.com/Ethan-Guan/lbs-swarm}.
 
 \bibliographystyle{plainnat}
 \bibliography{references}
+
+\clearpage
+\appendix
+\section{Hyperparameters and Reproducibility Summary}
+\label{app:hparams}
+Table~\ref{tab:hparams} documents exact architecture and optimization settings across our primary Apple M6 (16\,GB unified memory, PyTorch 2.8.0 MPS) benchmarks. All raw JSON outputs and scripts are versioned in \texttt{results/} and \texttt{scripts/}.
+
+\begin{table}[h]
+\centering
+\caption{\textbf{Reproducibility Hyperparameters across v2.2--v6.1 Benchmarks} (Apple M6 MPS, AdamW $\beta{=}(0.9, 0.95)$, grad clip $1.0$).}
+\label{tab:hparams}
+\small
+\begin{tabular}{lcccccc}
+\toprule
+\textbf{Benchmark / Model} & \textbf{Backbone ($d / d_s$)} & \textbf{Slots / Chunk} & \textbf{Batch / Window} & \textbf{Epochs / LR} & \textbf{Seeds} & \textbf{State Size} \\
+\midrule
+Logic / Mini-ARC (v2.2) & $d{=}128$, 4--5 agents & $S{=}8$ / $36$ & $B{=}64$ & 22--25 ep / $1.5\text{e-}3$ & 42 & $S \times 128$ \\
+Python Bug / AI2 ARC (v3.0) & $d{=}112$ / $144$, 6-Pool & Top-4 routed & $B{=}64$ & 22 / 18 ep / $1.2\text{e-}3$ & 42 & $S \times d$ \\
+SwarmLM v4.1 / v5.1 & 3+3L ($192 / 128$) & $S{=}6$, $C{=}16$ & $B{=}48$, $W{=}256$ & 5 ep / $1.0\text{e-}3$ & 42 & 3.0\,KB ($6{\times}128$) \\
+Beyond-Window (v6.0) & 2+2L ($128 / 96$) & $S{=}6$, $C{=}16$ & $B{=}64$, $W{=}32$ & 600 steps / $2.0\text{e-}3$ & 42, 137, 2026 & 2.3\,KB ($6{\times}96$) \\
+SwarmLM v6.0 Streaming & 3+3L ($192 / 128$) & $S{=}6$, $C{=}16$ & $B{=}48$, $W{=}256$ & 6 ep / $1.0\text{e-}3$ & 42 & 3.0\,KB ($6{\times}128$) \\
+\textbf{SwarmLM v6.1 Main-Track} & \textbf{4+4L ($192 / 80$)} & \textbf{$S{=}6$, $C{=}16$} & \textbf{$B{=}48$, $W{=}256/128$} & \textbf{8 ep / $1.0\text{e-}3$} & \textbf{42, 137, 2026} & \textbf{1.9\,KB ($6{\times}80$)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Qualitative Predictive-Processing Trace and Logit Lens Audit}
+\label{app:trace}
+Table~\ref{tab:dufu_trace} presents the verbatim chunk-by-chunk WikiText-2 test trace from \texttt{SwarmLM v5.1} (Du Fu biography, \texttt{offset=2048}) alongside our zero-overhead \texttt{BlackboardLogitLens} lexical findings from v4.3.
+
+\begin{table}[h]
+\centering
+\caption{\textbf{Verbatim WikiText-2 Du Fu Predictive-Processing Trace (SwarmLM v5.1, Chunks 7--14)}. Without any structural labels, System-2 sleeps on smooth commentary and interrupts precisely at the section header and new entity introduction.}
+\label{tab:dufu_trace}
+\small
+\begin{tabular}{clccc}
+\toprule
+\textbf{Chunk} & \textbf{Decoded 16-Token Text Snippet} & \textbf{JEPA Surprise} & \textbf{Wake Prob} & \textbf{Action} \\
+\midrule
+7 & \texttt{or fail to understand it altogether " . Stephen O} & 0.2150 & 0.2501 & Sleep (0) \\
+8 & \texttt{wen suggests a third factor particular to Du Fu , arguing} & 0.2053 & 0.2724 & Sleep (0) \\
+9 & \texttt{that the variety of the poet 's work required consideration} & 0.1610 & 0.2460 & Sleep (0) \\
+10 & \texttt{, rather than the " reductive " categorizations used for} & 0.1885 & 0.2372 & Sleep (0) \\
+\textbf{11} & \texttt{\textbf{more limited poets . = = = Early years = = =}} & \textbf{0.5075} & \textbf{0.9431} & \textbf{Wake (1)} \\
+12 & \texttt{Most of what is known of Du Fu 's life comes from} & 0.2230 & 0.4875 & Sleep (0) \\
+\textbf{13} & \texttt{\textbf{his poems . His paternal grandfather was Du Shen}} & \textbf{0.3885} & \textbf{0.7859} & \textbf{Wake (1)} \\
+14 & \texttt{yan , a noted politician and poet during the reign of Emp} & 0.1622 & 0.3537 & Sleep (0) \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \end{document}

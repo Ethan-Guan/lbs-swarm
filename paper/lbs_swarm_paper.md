@@ -2,7 +2,12 @@
 
 **Authors**: Ethan-Guan & LBS-Swarm Open Research Project  
 **Repository & Observatory**: https://github.com/Ethan-Guan/lbs-swarm  
+**Versions**: **English** | [简体中文](lbs_swarm_paper_zh.md) | [LaTeX (EN)](lbs_swarm_paper.tex) | [LaTeX (ZH / XeLaTeX)](lbs_swarm_paper_zh.tex)  
 **Date**: December 2026
+
+---
+
+![Grand-Unified SwarmLM v6.1 Architecture](figures/fig1_architecture.png)
 
 ---
 
@@ -58,6 +63,8 @@ Evaluated across **six verifiable benchmarks** on Apple Silicon (M6 MPS) against
 - **Zero-Overhead `BlackboardLogitLens`**: `Critic` decodes connectives (`, / and / of / in`), `Formalizer` structural markers (`= / -@ / '' / &`), `Memory` boundaries & entity anchors (`. / were / are / Street`).
 
 ### 3.2 Free-Energy Surprise-Triggered Asynchronous Slow Clock (v5.0–v5.1)
+
+![Emergent Predictive Processing & B=1 Speedup](figures/fig3_surprise_clock.png)
 - **3/3 Matched-Budget Causal Controls**:
   - `v5.0_SparseWake` (52.1% wake): Always-On `91.72` ≈ **Surprise `91.74`** < Random `91.77` < Inverted `91.94` (55.2% wake) ≪ Always-Off `93.92`.
   - `v5.0_AsyncBurst` (78.9% wake): Always-On `98.09` ≈ **Surprise `98.10`** < Random `98.16` < Inverted `98.28` (82.5% wake) ≪ Always-Off `100.72`.
@@ -75,6 +82,8 @@ By the triangle inequality, $\|B^{(t)}_s\|_2 \le \max(\|B^{(0)}_s\|_2, C_{\text{
 
 ### 4.2 Benchmark 6: 3-Seed Dual-Timescale Beyond-Window Memory (`W=32`, 1.55M params)
 
+![Breaking the Attention-Window Barrier & Double Dissociation](figures/fig4_beyond_window_dissociation.png)
+
 | Model (`1.55M` params, seeds `42, 137, 2026`) | `D=1` (`3×W`) | `D=4` (`6×W` OOD) | `D=8` (`10×W` OOD) | `D=16` (`18×W` OOD) |
 |---|---:|---:|---:|---:|
 | `MonoGPT_W32` (chance `6.25%`) | 5.8 ± 0.9% Ep | 6.5 ± 0.9% Ep | 5.8 ± 0.2% Ep | 6.1 ± 0.4% Ep |
@@ -85,6 +94,10 @@ By the triangle inequality, $\|B^{(t)}_s\|_2 \le \max(\|B^{(0)}_s\|_2, C_{\text{
 Single-seed diagnostic reached **98.4%** at `D=16` (`18×W`) with exact orthogonal **Double Dissociation**: zeroing slots `0..2` dropped Episodic `-95.18%` / Local `-0.39%`; zeroing slots `3..5` dropped Episodic `0.00%` / Local `-36.20%`.
 
 ### 4.3 Main-Track 3-Seed × 8-Epoch Official WikiText-2 Showdown (`SwarmLM v6.1` vs `MonoGPT_9L`)
+
+![WikiText-2 Progression & 3-Seed Cross-Window Boundary Victory](figures/fig2_wikitext2_main.png)
+
+![1,444-Window Stability & Specialist LOO Essentiality Surge](figures/fig5_stability_and_loo.png)
 
 | System / Evaluation Mode | Final Params | `W=256` Overall | **`W=256` Chunk-0 ↓** | `W=128` Overall | **`W=128` Chunk-0 ↓** |
 |---|---:|---:|---:|---:|---:|
