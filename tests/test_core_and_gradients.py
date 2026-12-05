@@ -86,6 +86,8 @@ def test_full_gradient_flow_mini_arc_2d_spatialist() -> None:
     loss.backward()
 
     for name, p in swarm.named_parameters():
+        if not p.requires_grad:
+            continue
         assert p.grad is not None, f"Missing gradient on {name}"
         assert torch.isfinite(p.grad).all(), f"Non-finite gradient on {name}"
         assert p.grad.abs().sum().item() > 0.0, f"Zero gradient on {name}"

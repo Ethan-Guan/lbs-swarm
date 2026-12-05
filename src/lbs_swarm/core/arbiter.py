@@ -48,11 +48,15 @@ class WriteArbiter(nn.Module):
         self.residual_gain = nn.Parameter(torch.tensor(float(residual_scale)))
 
         # Bid scorer takes: [pooled_delta (d), pooled_board (d), novelty (1), rms_norm (1)].
+        # Note: final scalar bias is shift-invariant under softmax(z + b) == softmax(z), so its exact
+        # analytical gradient is identically 0; freeze it (keeping state_dict key for checkpoint compat).
         self.bid_net = nn.Sequential(
             nn.Linear(d_model * 2 + 2, d_model),
             nn.GELU(),
             nn.Linear(d_model, 1),
         )
+        nn.init.zeros_(self.bid_net[-1].bias)
+        self.bid_net[-1].bias.requires_grad_(False)
         # v2.1 Slot-wise equilibrium update gate z^(t) ∈ (0, 1)^(B × S × d):
         # lets resolved slots lock in cleanly while unresolved slots continue deliberating.
         if use_slot_gate:

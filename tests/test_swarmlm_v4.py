@@ -92,6 +92,8 @@ def test_swarmlm_full_gradient_flow_and_loo_mask() -> None:
 
     zero_params = []
     for name, p in model.named_parameters():
+        if not p.requires_grad:
+            continue
         assert p.grad is not None, f"Missing grad on {name}"
         assert torch.isfinite(p.grad).all(), f"Non-finite grad on {name}"
         if p.grad.abs().sum().item() == 0.0:
@@ -148,6 +150,8 @@ def test_swarmlm_v41_bottleneck_multi_horizon_causality_and_grads() -> None:
     assert torch.isfinite(loss) and metrics["jepa"] > 0.0
     loss.backward()
     for name, p in model.named_parameters():
+        if not p.requires_grad:
+            continue
         assert p.grad is not None and torch.isfinite(p.grad).all()
         assert p.grad.abs().sum().item() > 0.0, f"Zero grad on v4.1 {name}"
 
@@ -190,6 +194,8 @@ def test_swarmlm_v42_complementary_triad_causality_and_grads() -> None:
     loss, _ = compute_swarmlm_loss(model, x1, y, out, forced_cf_agent_id=0)
     loss.backward()
     for name, p in model.named_parameters():
+        if not p.requires_grad:
+            continue
         assert p.grad is not None and torch.isfinite(p.grad).all()
         assert p.grad.abs().sum().item() > 0.0, f"Zero grad on v4.2 triad {name}"
 
@@ -251,6 +257,8 @@ def test_swarmlm_v43_structural_pruning_and_logit_lens_probe() -> None:
     loss, _ = compute_swarmlm_loss(model, x1, y, out, forced_cf_agent_id=1)
     loss.backward()
     for name, p in model.named_parameters():
+        if not p.requires_grad:
+            continue
         assert p.grad is not None and torch.isfinite(p.grad).all()
         assert p.grad.abs().sum().item() > 0.0, f"Zero grad post-prune on {name}"
 
