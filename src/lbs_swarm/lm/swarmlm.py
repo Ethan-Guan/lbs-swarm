@@ -21,6 +21,7 @@ from typing import Dict, List, Optional, Tuple
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint as grad_checkpoint
 
 from lbs_swarm.core.agents import (
     CriticAgent,
@@ -312,7 +313,7 @@ class SwarmLM(nn.Module):
         use_ckpt = self.training and self.config.use_grad_checkpointing and torch.is_grad_enabled()
         for blk in self.stem:
             if use_ckpt:
-                h = torch.utils.checkpoint.checkpoint(blk, h, use_reentrant=False)
+                h = grad_checkpoint(blk, h, use_reentrant=False)
             else:
                 h = blk(h)
 
@@ -622,9 +623,7 @@ class SwarmLM(nn.Module):
         # 4) Fast System-1 Blackboard-Conditioned Causal Upper Decoder
         for blk in self.upper:
             if use_ckpt:
-                h = torch.utils.checkpoint.checkpoint(
-                    blk, h, chunk_boards, c_size, use_reentrant=False
-                )
+                h = grad_checkpoint(blk, h, chunk_boards, c_size, use_reentrant=False)
             else:
                 h = blk(h, chunk_boards=chunk_boards, chunk_size=c_size)
 

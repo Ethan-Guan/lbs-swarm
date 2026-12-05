@@ -7,6 +7,7 @@ from typing import Tuple
 
 import torch
 import torch.nn as nn
+from torch.utils.checkpoint import checkpoint as grad_checkpoint
 
 from lbs_swarm.core.baselines import count_parameters
 from lbs_swarm.lm.rope import CausalTransformerBlock
@@ -52,7 +53,7 @@ class MonoGPT(nn.Module):
         use_ckpt = self.training and self.config.use_grad_checkpointing and torch.is_grad_enabled()
         for blk in self.blocks:
             if use_ckpt:
-                h = torch.utils.checkpoint.checkpoint(blk, h, use_reentrant=False)
+                h = grad_checkpoint(blk, h, use_reentrant=False)
             else:
                 h = blk(h)
         return self.lm_head(self.final_norm(h))
