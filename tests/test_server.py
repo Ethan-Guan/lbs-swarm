@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import torch
+
 from lbs_swarm.server.app import (
     CodeBugSolveRequest,
     LogicSolveRequest,
@@ -16,6 +18,7 @@ from lbs_swarm.server.app import (
 
 
 def test_health_and_dual_endpoints() -> None:
+    torch.manual_seed(42)
     h = health()
     assert h["status"] == "ok"
 

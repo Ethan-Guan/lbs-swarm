@@ -42,6 +42,7 @@ class SwarmLMConfig:
     d_model: int = 192
     d_swarm: int = 0  # 0 => same as d_model (v4.0); >0 => Bottleneck Swarm subspace (v4.1, e.g. 128)
     num_heads: int = 4
+    swarm_num_heads: int = 0  # 0 => same as num_heads; >0 => independent Tensor-Core-aligned head count for Swarm subspace
     d_ff: int = 384
     stem_layers: int = 2
     upper_layers: int = 2
@@ -70,6 +71,8 @@ class SwarmLMConfig:
     always_wake_first_chunk: bool = True
     # v6.0 Infinite-Horizon Multi-Timescale Streaming Blackboard
     use_multitimescale_slots: bool = False
+    # v6.2 Scale-Ready Cloud Training (DDP / bf16 / torch.compile / 125M memory headroom)
+    use_grad_checkpointing: bool = False
 
 
 @dataclass
@@ -119,20 +122,22 @@ class SwarmLM(nn.Module):
             self.swarm_down = None
 
         # Clock 2: Persistent Cross-Chunk Heterogeneous Latent-Blackboard Swarm
+        swarm_heads = config.swarm_num_heads if config.swarm_num_heads > 0 else config.num_heads
+        self.swarm_num_heads = swarm_heads
         self.init_board = nn.Parameter(torch.randn(1, config.num_slots, ds) * 0.02)
         if config.agent_roster == "triad":
             # v4.2 Complementary Triad: prunes redundant Explorer (global attention already in fast RoPE layers)
             agent_list = [
-                FormalizerAgent(d_model=ds, num_heads=config.num_heads, dropout=config.dropout, name="Formalizer"),
-                MemoryAgent(d_model=ds, num_heads=config.num_heads, dropout=config.dropout, name="Memory"),
-                CriticAgent(d_model=ds, num_heads=config.num_heads, dropout=config.dropout, name="Critic"),
+                FormalizerAgent(d_model=ds, num_heads=swarm_heads, dropout=config.dropout, name="Formalizer"),
+                MemoryAgent(d_model=ds, num_heads=swarm_heads, dropout=config.dropout, name="Memory"),
+                CriticAgent(d_model=ds, num_heads=swarm_heads, dropout=config.dropout, name="Critic"),
             ]
         elif config.agent_roster == "quad":
             agent_list = [
-                ExplorerAgent(d_model=ds, num_heads=config.num_heads, dropout=config.dropout, name="Explorer"),
-                FormalizerAgent(d_model=ds, num_heads=config.num_heads, dropout=config.dropout, name="Formalizer"),
-                MemoryAgent(d_model=ds, num_heads=config.num_heads, dropout=config.dropout, name="Memory"),
-                CriticAgent(d_model=ds, num_heads=config.num_heads, dropout=config.dropout, name="Critic"),
+                ExplorerAgent(d_model=ds, num_heads=swarm_heads, dropout=config.dropout, name="Explorer"),
+                FormalizerAgent(d_model=ds, num_heads=swarm_heads, dropout=config.dropout, name="Formalizer"),
+                MemoryAgent(d_model=ds, num_heads=swarm_heads, dropout=config.dropout, name="Memory"),
+                CriticAgent(d_model=ds, num_heads=swarm_heads, dropout=config.dropout, name="Critic"),
             ]
         else:
             raise ValueError(f"Unknown agent_roster={config.agent_roster}. Expected 'quad' or 'triad'.")
@@ -190,7 +195,12 @@ class SwarmLM(nn.Module):
         self.upper = nn.ModuleList(
             [
                 BlackboardConditionedCausalBlock(
-                    d, config.num_heads, config.d_ff, d_swarm=ds, dropout=config.dropout
+                    d,
+                    config.num_heads,
+                    config.d_ff,
+                    d_swarm=ds,
+                    swarm_num_heads=swarm_heads,
+                    dropout=config.dropout,
                 )
                 for _ in range(config.upper_layers)
             ]
@@ -283,6 +293,7 @@ class SwarmLM(nn.Module):
         prev_chunk_gist: Optional[torch.Tensor] = None,
         warm_mask: Optional[torch.Tensor] = None,
         return_final_board: bool = False,
+        collect_metrics: bool = True,
     ) -> SwarmLMOutput:
         """
         Strictly causal forward pass:
@@ -298,19 +309,24 @@ class SwarmLM(nn.Module):
 
         # 1) Fast System-1 Causal Stem
         h = self.emb_drop(self.tok_emb(input_ids))
+        use_ckpt = self.training and self.config.use_grad_checkpointing and torch.is_grad_enabled()
         for blk in self.stem:
-            h = blk(h)
+            if use_ckpt:
+                h = torch.utils.checkpoint.checkpoint(blk, h, use_reentrant=False)
+            else:
+                h = blk(h)
 
         # 2) Slow System-2 Persistent Cross-Chunk Swarm Deliberation (in compressed d_swarm subspace)
         h_swarm = self.swarm_down(h) if self.swarm_down is not None else h
         num_chunks = math.ceil(seq_len / c_size)
-        cold_board = self.init_board.expand(bsz, -1, -1).contiguous()
+        cold_board = self.init_board.to(dtype=h_swarm.dtype).expand(bsz, -1, -1).contiguous()
         if init_board_state is not None:
+            init_board_cast = init_board_state.to(device=cold_board.device, dtype=cold_board.dtype)
             if warm_mask is not None:
                 wm = warm_mask.to(device=cold_board.device, dtype=cold_board.dtype).view(bsz, 1, 1)
-                board = wm * init_board_state + (1.0 - wm) * cold_board
+                board = wm * init_board_cast + (1.0 - wm) * cold_board
             else:
-                board = init_board_state
+                board = init_board_cast
         else:
             board = cold_board
         boards_per_chunk: List[torch.Tensor] = [board]  # Chunk 0 sees B^(0) (or carried prev_board)
@@ -418,9 +434,9 @@ class SwarmLM(nn.Module):
                             board_after_1 = b_step1
                         else:
                             if use_soft_gate:
-                                g_wake = p_wake.view(bsz, 1, 1)
+                                g_wake = p_wake.to(board.dtype).view(bsz, 1, 1)
                             else:
-                                g_wake = (wake_mask - p_wake.detach() + p_wake).view(bsz, 1, 1)
+                                g_wake = (wake_mask - p_wake.detach() + p_wake).to(board.dtype).view(bsz, 1, 1)
                             board_after_1 = board + g_wake * (b_step1 - board)
 
                         if self.config.allow_deep_burst and clock_mode != "warmup":
@@ -446,9 +462,9 @@ class SwarmLM(nn.Module):
                                 b_step2 = board_after_1
 
                             if use_soft_gate:
-                                g_deep = p_deep_val.view(bsz, 1, 1)
+                                g_deep = p_deep_val.to(board.dtype).view(bsz, 1, 1)
                             else:
-                                g_deep = (deep_mask - p_deep_val.detach() + p_deep_val).view(bsz, 1, 1)
+                                g_deep = (deep_mask - p_deep_val.detach() + p_deep_val).to(board.dtype).view(bsz, 1, 1)
                             board = board_after_1 + g_deep * (b_step2 - board_after_1)
                         else:
                             board = board_after_1
@@ -563,28 +579,28 @@ class SwarmLM(nn.Module):
         final_board_out = board if return_final_board else None
         final_gist_out = chunk_summaries[-1].detach() if (return_final_board and chunk_summaries) else None
 
-        # 3) Multi-Horizon Chunk-JEPA Lookahead Loss:
+        # 3) Multi-Horizon Chunk-JEPA Lookahead Loss (computed in fp32 for bf16/fp16 AMP stability):
         #    - Short horizon: B^(c+1) predicts stop_grad(mean(chunk c+1))
         #    - Cross-window (v6.0): warm carried B^(0) also predicts chunk 0!
         #    - Macro horizon (v4.1): B^(c+1) also predicts stop_grad(mean(chunks c+1 .. c+M))
-        jepa_loss = torch.zeros((), device=input_ids.device, dtype=h.dtype)
+        jepa_loss = torch.zeros((), device=input_ids.device, dtype=torch.float32)
         if self.jepa_predictor is not None and num_chunks > 1:
             board_means = [boards_per_chunk[c_idx].mean(dim=1) for c_idx in range(1, num_chunks)]
             pred_short = torch.stack([self.jepa_predictor(bm) for bm in board_means], dim=1)
             tgt_short = torch.stack(chunk_summaries[1:], dim=1).detach()
-            short_loss = (1.0 - F.cosine_similarity(pred_short, tgt_short, dim=-1, eps=1e-6)).mean()
+            short_loss = (1.0 - F.cosine_similarity(pred_short.float(), tgt_short.float(), dim=-1, eps=1e-6)).mean()
 
-            # v6.0 Cross-Window Chunk-0 JEPA supervision on warm streams
+            # v6.0 Cross-Window Chunk-0 JEPA supervision on warm streams (branchless for torch.compile!)
             if init_board_state is not None:
                 pred_c0 = self.jepa_predictor(boards_per_chunk[0].mean(dim=1))
                 tgt_c0 = chunk_summaries[0].detach()
-                c0_err = 1.0 - F.cosine_similarity(pred_c0, tgt_c0, dim=-1, eps=1e-6)
+                c0_err = 1.0 - F.cosine_similarity(pred_c0.float(), tgt_c0.float(), dim=-1, eps=1e-6)
                 if warm_mask is not None:
-                    wm_f = warm_mask.to(device=c0_err.device, dtype=c0_err.dtype)
-                    denom = wm_f.sum().clamp_min(1.0)
-                    c0_loss = (c0_err * wm_f).sum() / denom
-                    if float(wm_f.sum().item()) > 0.0:
-                        short_loss = ((num_chunks - 1) * short_loss + c0_loss) / float(num_chunks)
+                    wm_f = warm_mask.to(device=c0_err.device, dtype=torch.float32)
+                    wm_sum = wm_f.sum()
+                    c0_loss = (c0_err * wm_f).sum() / wm_sum.clamp_min(1.0)
+                    has_warm = (wm_sum > 0).to(short_loss.dtype)
+                    short_loss = short_loss + has_warm * ((c0_loss - short_loss) / float(num_chunks))
                 else:
                     short_loss = ((num_chunks - 1) * short_loss + c0_err.mean()) / float(num_chunks)
 
@@ -600,19 +616,24 @@ class SwarmLM(nn.Module):
                     macro_tgts.append(macro_win.detach())
                 mp = torch.stack(macro_preds, dim=1)
                 mt = torch.stack(macro_tgts, dim=1)
-                macro_loss = (1.0 - F.cosine_similarity(mp, mt, dim=-1, eps=1e-6)).mean()
+                macro_loss = (1.0 - F.cosine_similarity(mp.float(), mt.float(), dim=-1, eps=1e-6)).mean()
                 jepa_loss = 0.6 * short_loss + 0.4 * macro_loss
 
         # 4) Fast System-1 Blackboard-Conditioned Causal Upper Decoder
         for blk in self.upper:
-            h = blk(h, chunk_boards=chunk_boards, chunk_size=c_size)
+            if use_ckpt:
+                h = torch.utils.checkpoint.checkpoint(
+                    blk, h, chunk_boards, c_size, use_reentrant=False
+                )
+            else:
+                h = blk(h, chunk_boards=chunk_boards, chunk_size=c_size)
 
         logits = self.lm_head(self.final_norm(h))  # (B, L, V)
 
         mean_bids = None
-        if all_alphas:
+        if collect_metrics and all_alphas:
             # Concatenate along sample axis to support variable batch sizes under v5.0 sparse gather-scatter
-            avg_a = torch.cat(all_alphas, dim=0).mean(dim=0).detach().cpu().tolist()
+            avg_a = torch.cat(all_alphas, dim=0).float().mean(dim=0).detach().cpu().tolist()
             mean_bids = {name: round(val, 4) for name, val in zip(self.agent_names, avg_a)}
 
         wake_loss: Optional[torch.Tensor] = None
@@ -620,16 +641,17 @@ class SwarmLM(nn.Module):
         deep_burst_rate: Optional[float] = None
         avg_swarm_steps: Optional[float] = None
         if self.surprise_clock is not None and hard_wake_records:
-            wake_t = torch.stack(hard_wake_records, dim=0)
-            deep_t = torch.stack(hard_deep_records, dim=0)
-            wake_rate = float(wake_t.mean().item())
-            deep_burst_rate = float(deep_t.mean().item())
-            avg_swarm_steps = float((wake_t + deep_t).mean().item())
+            if collect_metrics:
+                wake_t = torch.stack(hard_wake_records, dim=0).float()
+                deep_t = torch.stack(hard_deep_records, dim=0).float()
+                wake_rate = float(wake_t.mean().item())
+                deep_burst_rate = float(deep_t.mean().item())
+                avg_swarm_steps = float((wake_t + deep_t).mean().item())
             if soft_step_expectations:
-                mean_soft_steps = torch.stack(soft_step_expectations, dim=0).mean()
+                mean_soft_steps = torch.stack(soft_step_expectations, dim=0).float().mean()
                 wake_loss = (mean_soft_steps - self.config.target_wake_rate) ** 2
             else:
-                wake_loss = torch.zeros((), device=input_ids.device, dtype=h.dtype)
+                wake_loss = torch.zeros((), device=input_ids.device, dtype=torch.float32)
 
         return SwarmLMOutput(
             logits=logits,
@@ -655,10 +677,18 @@ def compute_swarmlm_loss(
     forced_cf_agent_id: Optional[int] = None,
     init_board_state: Optional[torch.Tensor] = None,
     warm_mask: Optional[torch.Tensor] = None,
+    cf_model: Optional[SwarmLM] = None,
+    collect_metrics: bool = True,
 ) -> Tuple[torch.Tensor, Dict[str, float]]:
-    """Compute NLL + Chunk-JEPA + Orthogonality + Budget + Wake Homeostasis + Zero-Centered Counterfactual LOO."""
-    cfg = model.config
-    nll = F.cross_entropy(out.logits.reshape(-1, out.logits.shape[-1]), targets.reshape(-1))
+    """
+    Compute NLL + Chunk-JEPA + Orthogonality + Budget + Wake Homeostasis + Zero-Centered Counterfactual LOO.
+    All scalar loss terms are evaluated in fp32 for CUDA bf16/fp16 AMP stability.
+    Pass `cf_model=raw_model` when training under PyTorch DDP so the no-grad counterfactual pass
+    never triggers cross-rank DDP bucket desynchronization.
+    """
+    raw_m = cf_model if cf_model is not None else model
+    cfg = raw_m.config
+    nll = F.cross_entropy(out.logits.float().reshape(-1, out.logits.shape[-1]), targets.reshape(-1))
 
     orth = (
         compute_orthogonality_loss(out.step_deltas)
@@ -670,9 +700,9 @@ def compute_swarmlm_loss(
         if cfg.lambda_budget > 0 and out.step_alphas
         else torch.zeros_like(nll)
     )
-    jepa = out.jepa_loss if cfg.use_jepa else torch.zeros_like(nll)
+    jepa = out.jepa_loss.float() if cfg.use_jepa else torch.zeros_like(nll)
     wake = (
-        out.wake_loss
+        out.wake_loss.float()
         if cfg.use_surprise_clock and cfg.lambda_wake > 0 and out.wake_loss is not None
         else torch.zeros_like(nll)
     )
@@ -684,21 +714,22 @@ def compute_swarmlm_loss(
         and (forced_cf_agent_id is not None or random.random() < cfg.cf_prob)
     )
     if run_cf:
-        j = forced_cf_agent_id if forced_cf_agent_id is not None else random.randrange(model.num_agents)
+        j = forced_cf_agent_id if forced_cf_agent_id is not None else random.randrange(raw_m.num_agents)
         with torch.no_grad():
-            cf_out = model(
+            cf_out = raw_m(
                 input_ids,
                 mask_agent_id=j,
                 init_board_state=init_board_state,
                 warm_mask=warm_mask,
+                collect_metrics=False,
             )
             cf_nll = F.cross_entropy(
-                cf_out.logits.reshape(-1, cf_out.logits.shape[-1]), targets.reshape(-1)
+                cf_out.logits.float().reshape(-1, cf_out.logits.shape[-1]), targets.reshape(-1)
             )
         u_j = cf_nll.detach() - nll
         margin_pen = F.relu(cfg.cf_margin - u_j)
-        mean_alpha_j = torch.cat([a[:, j] for a in out.step_alphas], dim=0).mean()
-        base_share = 1.0 / float(model.num_agents)
+        mean_alpha_j = torch.cat([a[:, j].float() for a in out.step_alphas], dim=0).mean()
+        base_share = 1.0 / float(raw_m.num_agents)
         target_alpha = torch.clamp(base_share + base_share * torch.tanh(4.0 * u_j.detach()), 0.08, 0.60)
         cf_loss = margin_pen + 0.5 * F.mse_loss(mean_alpha_j, target_alpha)
 
@@ -710,6 +741,8 @@ def compute_swarmlm_loss(
         + cfg.lambda_wake * wake
         + cfg.lambda_cf * cf_loss
     )
+    if not collect_metrics:
+        return total, {}
     metrics = {
         "loss_total": float(total.detach().item()),
         "nll": float(nll.detach().item()),

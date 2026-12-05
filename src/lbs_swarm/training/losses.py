@@ -96,17 +96,17 @@ def compute_orthogonality_loss(step_deltas: List[torch.Tensor]) -> torch.Tensor:
     """
     Penalize squared cosine similarity between distinct agents' candidate writes ΔB_i, ΔB_j.
     Encourages complementary, decorrelated representations rather than homogeneous echo chambers.
+    Computed in fp32 for bf16/fp16 AMP stability.
     """
     device = step_deltas[0].device
-    dtype = step_deltas[0].dtype
-    total = torch.zeros((), device=device, dtype=dtype)
+    total = torch.zeros((), device=device, dtype=torch.float32)
     valid_steps = 0
 
     for deltas in step_deltas:
         bsz, k, s, d = deltas.shape
         if k < 2:
             continue
-        flat = F.normalize(deltas.reshape(bsz, k, s * d), dim=-1, eps=1e-6)
+        flat = F.normalize(deltas.float().reshape(bsz, k, s * d), dim=-1, eps=1e-6)
         gram = torch.bmm(flat, flat.transpose(1, 2))  # (B, K, K)
         eye = torch.eye(k, device=device, dtype=torch.bool).unsqueeze(0)
         off_diag = gram.masked_select(~eye)
@@ -125,17 +125,17 @@ def compute_budget_entropy_loss(
     """
     Encourage decisive yet non-collapsed bid weight distributions across K agents.
     Targets normalized entropy around target_entropy_ratio * log(K).
+    Computed in fp32 for bf16/fp16 AMP stability.
     """
     device = step_alphas[0].device
-    dtype = step_alphas[0].dtype
     k = step_alphas[0].shape[-1]
     if k < 2:
-        return torch.zeros((), device=device, dtype=dtype)
+        return torch.zeros((), device=device, dtype=torch.float32)
 
     target_h = target_entropy_ratio * math.log(k)
-    total = torch.zeros((), device=device, dtype=dtype)
+    total = torch.zeros((), device=device, dtype=torch.float32)
     for alpha in step_alphas:
-        p = alpha.clamp(min=1e-7)
+        p = alpha.float().clamp(min=1e-7)
         entropy = -(p * p.log()).sum(dim=-1)  # (B,)
         total = total + (entropy - target_h).pow(2).mean()
     return total / len(step_alphas)

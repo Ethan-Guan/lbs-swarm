@@ -15,7 +15,7 @@ from lbs_swarm.core.agents import SwiGLU
 class RotaryEmbedding(nn.Module):
     """Standard RoPE supporting arbitrary sequence lengths cleanly on Apple MPS / CUDA / CPU."""
 
-    def __init__(self, head_dim: int, max_seq_len: int = 1024, base: float = 10000.0) -> None:
+    def __init__(self, head_dim: int, max_seq_len: int = 4096, base: float = 10000.0) -> None:
         super().__init__()
         inv_freq = 1.0 / (base ** (torch.arange(0, head_dim, 2).float() / head_dim))
         self.register_buffer("inv_freq", inv_freq, persistent=False)
@@ -123,12 +123,14 @@ class BlackboardConditionedCausalBlock(nn.Module):
         num_heads: int,
         d_ff: int,
         d_swarm: int = 0,
+        swarm_num_heads: int = 0,
         dropout: float = 0.05,
     ) -> None:
         super().__init__()
         self.d_model = d_model
         self.d_swarm = d_swarm if d_swarm > 0 else d_model
         self.use_bottleneck = self.d_swarm != d_model
+        bb_heads = swarm_num_heads if swarm_num_heads > 0 else num_heads
 
         self.bb_q_norm = nn.LayerNorm(d_model)
         self.bb_kv_norm = nn.LayerNorm(self.d_swarm)
@@ -136,7 +138,7 @@ class BlackboardConditionedCausalBlock(nn.Module):
             self.bb_q_down = nn.Linear(d_model, self.d_swarm, bias=False)
             self.bb_out_up = nn.Linear(self.d_swarm, d_model, bias=False)
         self.bb_cross = nn.MultiheadAttention(
-            embed_dim=self.d_swarm, num_heads=num_heads, dropout=dropout, batch_first=True
+            embed_dim=self.d_swarm, num_heads=bb_heads, dropout=dropout, batch_first=True
         )
         # v4.1 channel-wise learnable residual gate (lets syntax vs semantic channels blend selectively).
         self.bb_gate = nn.Parameter(torch.full((d_model,), 0.2))

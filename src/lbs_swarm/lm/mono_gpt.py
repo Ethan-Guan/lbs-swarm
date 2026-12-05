@@ -20,6 +20,7 @@ class MonoGPTConfig:
     num_layers: int = 8
     d_ff: int = 512
     dropout: float = 0.08
+    use_grad_checkpointing: bool = False
 
 
 class MonoGPT(nn.Module):
@@ -48,8 +49,12 @@ class MonoGPT(nn.Module):
 
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
         h = self.emb_drop(self.tok_emb(input_ids))
+        use_ckpt = self.training and self.config.use_grad_checkpointing and torch.is_grad_enabled()
         for blk in self.blocks:
-            h = blk(h)
+            if use_ckpt:
+                h = torch.utils.checkpoint.checkpoint(blk, h, use_reentrant=False)
+            else:
+                h = blk(h)
         return self.lm_head(self.final_norm(h))
 
 
@@ -60,7 +65,8 @@ def build_param_matched_gpt(
     num_heads: int,
     dropout: float = 0.08,
     min_layers: int = 4,
-    max_layers: int = 20,
+    max_layers: int = 24,
+    use_grad_checkpointing: bool = False,
 ) -> Tuple[MonoGPT, float]:
     """Search (num_layers, d_ff) to construct a MonoGPT matching target_params within < 0.5%."""
     best_cfg = (min_layers, d_model * 2)
@@ -104,6 +110,7 @@ def build_param_matched_gpt(
             num_layers=best_cfg[0],
             d_ff=best_cfg[1],
             dropout=dropout,
+            use_grad_checkpointing=use_grad_checkpointing,
         )
     )
     actual = count_parameters(model)

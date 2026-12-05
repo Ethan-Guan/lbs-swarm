@@ -93,6 +93,7 @@ def test_full_gradient_flow_mini_arc_2d_spatialist() -> None:
 
 def test_counterfactual_mask_zeroes_agent_weight() -> None:
     """Silencing mask_agent_id=j must give agent j exact 0.0 write weight across all steps."""
+    torch.manual_seed(11)
     swarm, _, _ = build_task_suite(task="logic", d_model=64, num_heads=4, num_steps=3, dropout=0.0)
     swarm.eval()
     ds = MultiHopLogicDataset(num_samples=4, num_entities=18, min_hops=2, max_hops=3, seed=3)
@@ -107,6 +108,7 @@ def test_counterfactual_mask_zeroes_agent_weight() -> None:
 
 def test_test_time_step_extrapolation_and_early_stop() -> None:
     """Model trained at T=3 must seamlessly extrapolate to T=7 and support early exit."""
+    torch.manual_seed(12)
     swarm, _, _ = build_task_suite(task="logic", d_model=64, num_heads=4, num_steps=3, dropout=0.0)
     swarm.eval()
     ds = MultiHopLogicDataset(num_samples=4, num_entities=18, min_hops=5, max_hops=7, seed=4)

@@ -11,10 +11,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
@@ -24,24 +24,27 @@ jobs:
           pip install --index-url https://download.pytorch.org/whl/cpu torch
           pip install numpy pyyaml pytest fastapi uvicorn
 
-      - name: Run full test suite (causality, gradients, parity, routing, pruning, Logit Lens)
+      - name: Run full test suite (causality, gradients, parity, routing, pruning, v6.2 cloud readiness)
         env:
           PYTHONPATH: src
-        run: pytest -v tests
+        run: pytest -v --tb=short tests
 
-      - name: Audit LaTeX paper citations, environments, and balanced braces
+      - name: Audit LaTeX paper citations, figures, environments, and balanced braces
         run: |
           python -c '
           import re, pathlib
-          tex = pathlib.Path("paper/lbs_swarm_paper.tex").read_text()
-          bib = pathlib.Path("paper/references.bib").read_text()
+          bib = pathlib.Path("paper/references.bib").read_text(encoding="utf-8")
           bib_keys = set(re.findall(r"@\w+\{([^,]+),", bib))
-          cited = {k.strip() for m in re.findall(r"\\cite\{([^}]+)\}", tex) for k in m.split(",")}
-          missing = cited - bib_keys
-          begins = re.findall(r"\\begin\{([^}]+)\}", tex)
-          ends = re.findall(r"\\end\{([^}]+)\}", tex)
-          assert not missing, f"Missing BibTeX keys: {missing}"
-          assert sorted(begins) == sorted(ends), "Unbalanced LaTeX environments"
-          assert tex.count("{") == tex.count("}"), "Unbalanced LaTeX braces"
-          print(f"LaTeX CI Audit PASSED: {len(cited)} citations, {len(begins)} environments balanced.")
+          for tex_name in ("paper/lbs_swarm_paper.tex", "paper/lbs_swarm_paper_zh.tex"):
+              tex = pathlib.Path(tex_name).read_text(encoding="utf-8")
+              cited = {k.strip() for m in re.findall(r"\\cite\{([^}]+)\}", tex) for k in m.split(",")}
+              missing = cited - bib_keys
+              begins = re.findall(r"\\begin\{([^}]+)\}", tex)
+              ends = re.findall(r"\\end\{([^}]+)\}", tex)
+              assert not missing, f"{tex_name}: Missing BibTeX keys: {missing}"
+              assert sorted(begins) == sorted(ends), f"{tex_name}: Unbalanced LaTeX environments"
+              assert tex.count("{") == tex.count("}"), f"{tex_name}: Unbalanced LaTeX braces"
+              for fig in re.findall(r"\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}", tex):
+                  assert (pathlib.Path("paper") / fig).exists(), f"{tex_name}: Missing figure {fig}"
+              print(f"LaTeX CI Audit PASSED ({tex_name}): {len(cited)} citations, {len(begins)} environments balanced.")
           '
