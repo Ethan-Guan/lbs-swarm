@@ -24,7 +24,7 @@ assert (major, minor) >= (2, 3), f"PyTorch >= 2.3 required, got {torch.__version
 EOF
 
 echo "[CN Setup] Installing project dependencies via Tsinghua PyPI mirror..."
-pip install -U -i "${PIP_INDEX_URL}" numpy pyyaml pytest transformers datasets huggingface_hub
+pip install -U -i "${PIP_INDEX_URL}" numpy pyyaml pytest fastapi uvicorn transformers datasets huggingface_hub
 
 echo "[CN Setup] Running 26-test verification suite..."
 PYTHONPATH=src pytest -q tests

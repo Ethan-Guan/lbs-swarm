@@ -26,7 +26,7 @@ Both `run_route_c_4090.sh` and `run_route_b_h100.sh` default to `HF_ENDPOINT=htt
 ```bash
 git clone https://github.com/Ethan-Guan/lbs-swarm.git
 cd lbs-swarm
-pip install -U numpy pyyaml pytest transformers datasets
+pip install -U numpy pyyaml pytest fastapi uvicorn transformers datasets
 export HF_ENDPOINT=https://huggingface.co
 PYTHONPATH=src pytest -v tests
 ```
