@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import pytest
 import torch
+
+pytest.importorskip("fastapi")
 
 from lbs_swarm.server.app import (
     CodeBugSolveRequest,

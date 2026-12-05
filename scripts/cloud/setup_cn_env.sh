@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # SwarmLM v6.2 — Domestic Cloud (FunHPC / AutoDL) 1-Click Environment Setup
-# Uses Tsinghua PyPI mirror + hf-mirror.com for fast mainland China downloads.
+# Auto-uses platform default mirror -> Aliyun -> Tsinghua fallback, and sets hf-mirror.com.
+# Does NOT require fastapi/uvicorn (cloud nodes only run training & benchmark eval).
 # ==============================================================================
 set -euo pipefail
 
-export PIP_INDEX_URL="${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}"
 export HF_ENDPOINT="${HF_ENDPOINT:-https://hf-mirror.com}"
 export TOKENIZERS_PARALLELISM=false
 
@@ -23,10 +23,41 @@ major, minor = map(int, torch.__version__.split("+")[0].split(".")[:2])
 assert (major, minor) >= (2, 3), f"PyTorch >= 2.3 required, got {torch.__version__}"
 EOF
 
-echo "[CN Setup] Installing project dependencies via Tsinghua PyPI mirror..."
-pip install -U -i "${PIP_INDEX_URL}" numpy pyyaml pytest fastapi uvicorn transformers datasets huggingface_hub
+echo "[CN Setup] Checking required training/eval packages..."
+MISSING=$(python3 - <<'EOF'
+import importlib
+pkgs = {
+    "numpy": "numpy",
+    "yaml": "pyyaml",
+    "pytest": "pytest",
+    "transformers": "transformers",
+    "datasets": "datasets",
+    "huggingface_hub": "huggingface_hub",
+}
+miss = []
+for mod, pip_name in pkgs.items():
+    try:
+        importlib.import_module(mod)
+    except Exception:
+        miss.append(pip_name)
+print(" ".join(miss))
+EOF
+)
 
-echo "[CN Setup] Running 26-test verification suite..."
+if [[ -n "${MISSING}" ]]; then
+  echo "[CN Setup] Installing missing packages: ${MISSING}"
+  if ! pip install ${MISSING}; then
+    echo "[CN Setup] Default pip index failed, trying Aliyun mirror..."
+    if ! pip install -i https://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com ${MISSING}; then
+      echo "[CN Setup] Aliyun failed, trying Tsinghua mirror..."
+      pip install -i https://pypi.tuna.tsinghua.edu.cn/simple --trusted-host pypi.tuna.tsinghua.edu.cn ${MISSING}
+    fi
+  fi
+else
+  echo "[CN Setup] All required packages already installed!"
+fi
+
+echo "[CN Setup] Running core & v6.2 verification test suite..."
 PYTHONPATH=src pytest -q tests
 
 echo "[CN Setup] DONE! HF_ENDPOINT=${HF_ENDPOINT}"
