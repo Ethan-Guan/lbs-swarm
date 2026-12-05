@@ -10,19 +10,24 @@ This guide covers end-to-end cloud GPU execution of **SwarmLM v6.2** (Grand-Unif
 | **`route_c_35m`** | **1× RTX 4090 24GB** | **WikiText-103 (103M tok)** | **`35.56M` → `35.31M` (`4+4L`)** | **`35.56M` (`10L`)** | **`0.010%`** | **`2.0 KB`** |
 | **`route_b_125m`** | **1× H100 80GB / 4× A100** | **FineWeb-Edu (2.5B tok)** | **`126.11M` → `125.12M` (`6+6L`)** | **`126.06M` (`12L`)** | **`0.033%`** | **`4.0 KB`** |
 
-## 2. Cloud Machine One-Time Environment Setup (AutoDL / RunPod / Lambda)
+## 2. Cloud Machine One-Time Environment Setup (FunHPC / AutoDL / RunPod)
 
+Recommended cloud image: **`PyTorch 2.5.1` + `Python 3.11` + `CUDA 12.4`** (fallback: PyTorch `2.4–2.8` + Python `3.10/3.11` + CUDA `12.1/12.4`).
+
+### Domestic China Platforms (FunHPC / AutoDL — Pre-configured Tsinghua PyPI + `hf-mirror.com`)
 ```bash
 git clone https://github.com/Ethan-Guan/lbs-swarm.git
 cd lbs-swarm
-pip install --upgrade pip
-pip install torch numpy pyyaml pytest transformers datasets
-# Optional (if behind mainland mirror on AutoDL):
-# export HF_ENDPOINT=https://hf-mirror.com
+bash scripts/cloud/setup_cn_env.sh
 ```
+Both `run_route_c_4090.sh` and `run_route_b_h100.sh` default to `HF_ENDPOINT=https://hf-mirror.com` automatically.
 
-Verify everything on GPU in 5 seconds before spending compute:
+### International Platforms (RunPod / Lambda)
 ```bash
+git clone https://github.com/Ethan-Guan/lbs-swarm.git
+cd lbs-swarm
+pip install -U numpy pyyaml pytest transformers datasets
+export HF_ENDPOINT=https://huggingface.co
 PYTHONPATH=src pytest -v tests
 ```
 

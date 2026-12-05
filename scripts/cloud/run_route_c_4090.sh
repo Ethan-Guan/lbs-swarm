@@ -10,6 +10,9 @@ set -euo pipefail
 
 export PYTHONPATH="${PYTHONPATH:-src}"
 export TOKENIZERS_PARALLELISM=false
+# Domestic China mirror acceleration (FunHPC / AutoDL); override with HF_ENDPOINT=https://huggingface.co if abroad
+export HF_ENDPOINT="${HF_ENDPOINT:-https://hf-mirror.com}"
+export PIP_INDEX_URL="${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}"
 
 DATA_DIR="${DATA_DIR:-data/wikitext103}"
 PG19_DIR="${PG19_DIR:-data/pg19_eval}"
